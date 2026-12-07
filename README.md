@@ -18,6 +18,12 @@
 </p>
 
 <p align="center">
+  <strong>PIOMO integration fork</strong> of
+  <a href="https://github.com/0xsline/OpenChatCut">0xsline/OpenChatCut</a>,
+  adding a PIOMO (senpi/omo CLI) agent backend. Upstream code remains AGPL-3.0-or-later.
+</p>
+
+<p align="center">
   <a href="https://openchatcut.com/pro"><strong>OpenChatCut Pro</strong></a> · Desktop edition: install it and start cutting
 </p>
 
