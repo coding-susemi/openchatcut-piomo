@@ -29,7 +29,7 @@ function ChoiceRetirement({ model }: { readonly model: string }) {
   );
 }
 
-function ChoiceLogo({ backend }: { backend: 'api' | 'codex' | 'copilot' | 'claude-code' }) {
+function ChoiceLogo({ backend }: { backend: 'api' | 'codex' | 'copilot' | 'claude-code' | 'piomo' }) {
   if (backend === 'copilot') {
     return (
       <span

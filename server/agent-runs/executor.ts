@@ -84,7 +84,8 @@ export interface ServerRunInput {
 
 /** Narrow a persisted or request-supplied backend string to the known set. */
 export function serverRunBackend(value: unknown): ModelBackend {
-  return value === 'codex' || value === 'copilot' || value === 'claude-code' ? value : 'api';
+  return value === 'codex' || value === 'copilot' || value === 'claude-code' || value === 'piomo'
+    ? value : 'api';
 }
 
 
@@ -187,7 +188,7 @@ async function createExecutionPlan(run: ServerRun, input: ServerRunInput, deps: 
     maxInputTokens,
     activation,
     prompt,
-    model: backend === 'codex' || backend === 'copilot' || backend === 'claude-code'
+    model: backend === 'codex' || backend === 'copilot' || backend === 'claude-code' || backend === 'piomo'
       ? undefined
       : (deps.createApiModel ?? createServerLanguageModel)(
           provider,
@@ -336,6 +337,9 @@ async function executeRunTurns(
       }
       if (plan.backend === 'claude-code') {
         return (await import('./claude-code-turn')).executeServerClaudeCodeTurn(subprocessTurnInput);
+      }
+      if (plan.backend === 'piomo') {
+        return (await import('./piomo-turn')).executeServerPiomoTurn(subprocessTurnInput);
       }
       return (await import('./copilot-turn')).executeServerCopilotTurn({
         ...subprocessTurnInput,

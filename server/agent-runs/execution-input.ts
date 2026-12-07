@@ -24,7 +24,7 @@ export function resolveRunExecution(
   const readKey = (name: string): string => getKey(name as KeyName);
   const config = backend === 'codex'
     ? { provider: 'openai', model: '' }
-    : backend === 'claude-code'
+    : backend === 'claude-code' || backend === 'piomo'
       ? { provider: 'anthropic', model: '' }
       : backend === 'copilot'
         ? { provider: copilotProviderForModel(requestedModel), model: '' }
@@ -34,7 +34,9 @@ export function resolveRunExecution(
   const effectiveProvider = normalizeLlmProvider(config.provider);
   const effectiveModel = backend === 'copilot'
     ? requestedModel
-    : requestedModel || config.model || defaultModelForProvider(effectiveProvider);
+    : backend === 'piomo'
+      ? requestedModel || 'default'
+      : requestedModel || config.model || defaultModelForProvider(effectiveProvider);
   const openAiApiMode = resolveModelRequestPolicy(effectiveProvider, body.openAiApiMode).apiMode;
   const tools = resolveServerRunToolCatalog(input.tools, askOnly);
   return {
@@ -53,7 +55,8 @@ export function resolveRunExecution(
     origin,
     tools,
     instructions: input.instructions,
-    ...(backend === 'claude-code' && (body.approvalMode === 'auto' || body.approvalMode === 'manual')
+    ...((backend === 'claude-code' || backend === 'piomo')
+      && (body.approvalMode === 'auto' || body.approvalMode === 'manual')
       ? { approvalMode: body.approvalMode } : {}),
   };
 }
@@ -79,7 +82,7 @@ export function runRequestDigests(
       model: execution.model,
       ...(execution.backend === 'copilot' || (execution.backend === 'codex' && execution.reasoningEffort)
         ? { backend: execution.backend, reasoningEffort: execution.reasoningEffort ?? null } : {}),
-      ...(execution.backend === 'claude-code'
+      ...(execution.backend === 'claude-code' || execution.backend === 'piomo'
         ? { approvalMode: execution.approvalMode ?? null } : {}),
       openAiApiMode: execution.openAiApiMode,
       cacheMode: execution.cacheMode,

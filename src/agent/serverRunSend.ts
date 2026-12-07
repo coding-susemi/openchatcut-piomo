@@ -1,4 +1,5 @@
 import { continuePausedServerRun } from './serverRunContinue';
+import { t } from '../i18n/locale';
 import type { AgentContext } from './context';
 import { TOOL_SCHEMAS } from './tools';
 import { ASK_MODE_TOOL_SCHEMAS } from './ask-mode-tools';
@@ -116,8 +117,9 @@ async function prepareServerRunPayload(
     || (choice.backend !== 'api'
       && choice.backend !== 'codex'
       && choice.backend !== 'copilot'
-      && choice.backend !== 'claude-code')) {
-    environment.appendMessage({ role: 'error', text: '服务端运行仅支持已配置的 API / Codex / Copilot / Claude Code 模型。' });
+      && choice.backend !== 'claude-code'
+      && choice.backend !== 'piomo')) {
+    environment.appendMessage({ role: 'error', text: t('服务端运行仅支持已配置的 API / Codex / Copilot / Claude Code / PIOMO 模型。') });
     return null;
   }
   return buildPreparedServerRun({

@@ -1,6 +1,7 @@
 import type { CodexAgentModel, CodexAgentStatus } from '../../shared/codex-agent';
 import type { CopilotAgentModel, CopilotAgentStatus } from '../../shared/copilot-agent';
 import type { ClaudeCodeAgentModel, ClaudeCodeAgentStatus } from '../../shared/claude-code-agent';
+import type { PiomoAgentModel, PiomoAgentStatus } from '../../shared/piomo-agent';
 import { loadAgentModelPref, saveAgentModelPref } from '../persist/sessionPrefs';
 import {
   LLM_PROVIDER_PRESETS,
@@ -30,7 +31,7 @@ interface KeyStateLike {
 
 export interface AgentModelChoice {
   readonly id: string;
-  readonly backend: 'api' | 'codex' | 'copilot' | 'claude-code';
+  readonly backend: 'api' | 'codex' | 'copilot' | 'claude-code' | 'piomo';
   readonly provider: LlmProvider;
   readonly providerLabel: string;
   readonly model: string;
@@ -66,6 +67,7 @@ let snapshot: AgentModelSnapshot = { choices: [], activeId: '', loaded: false };
 let apiModelChoices: readonly AgentModelChoice[] = [];
 let codexModelChoices: readonly AgentModelChoice[] = [];
 let claudeCodeModelChoices: readonly AgentModelChoice[] = [];
+let piomoModelChoices: readonly AgentModelChoice[] = [];
 let capabilityOverrides: readonly ModelCapabilityOverride[] = [];
 let codexStatus: CodexAgentStatus | null = null;
 let codexSavedModel = '';
@@ -79,6 +81,9 @@ let copilotDiscoveredModels: readonly CopilotAgentModel[] = [];
 let claudeCodeStatus: ClaudeCodeAgentStatus | null = null;
 let claudeCodeSavedModel = '';
 let claudeCodeDiscoveredModels: readonly ClaudeCodeAgentModel[] = [];
+let piomoStatus: PiomoAgentStatus | null = null;
+let piomoSavedModel = '';
+let piomoDiscoveredModels: readonly PiomoAgentModel[] = [];
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -150,6 +155,7 @@ function allChoices(): readonly AgentModelChoice[] {
     ...codexModelChoices,
     ...copilotModelChoices,
     ...claudeCodeModelChoices,
+    ...piomoModelChoices,
   ];
 }
 function rebuildClaudeCodeChoices(): void {
@@ -171,6 +177,33 @@ function rebuildClaudeCodeChoices(): void {
       providerLabel: 'Claude Code',
       model: entry.id,
       ...(requested ? { requestModel: entry.id } : {}),
+      capabilities: modelCapabilities(identity),
+    };
+  });
+}
+function rebuildPiomoChoices(): void {
+  if (!piomoStatus?.installed) {
+    piomoModelChoices = [];
+    return;
+  }
+  const savedModel = piomoSavedModel.trim();
+  const entries: readonly Pick<PiomoAgentModel, 'id'>[] = piomoDiscoveredModels.length > 0
+    ? piomoDiscoveredModels
+    : [{ id: savedModel || 'default' }];
+  piomoModelChoices = entries.map((entry) => {
+    const model = entry.id;
+    const identity: ModelIdentity = {
+      backend: 'piomo',
+      provider: 'anthropic',
+      modelId: model === 'default' ? 'piomo-default' : model,
+    };
+    return {
+      id: `piomo:${model}`,
+      backend: 'piomo',
+      provider: 'anthropic',
+      providerLabel: 'PIOMO',
+      model,
+      ...(model === savedModel ? { requestModel: model } : {}),
       capabilities: modelCapabilities(identity),
     };
   });
@@ -267,9 +300,11 @@ export function applyAgentModelStatus(
   copilotSavedModel = models.COPILOT_MODEL?.trim() ?? copilotSavedModel;
   copilotSavedReasoningEffort = models.COPILOT_REASONING_EFFORT?.trim() ?? copilotSavedReasoningEffort;
   claudeCodeSavedModel = models.CLAUDE_CODE_MODEL?.trim() ?? claudeCodeSavedModel;
+  piomoSavedModel = models.PIOMO_MODEL?.trim() ?? piomoSavedModel;
   rebuildCodexChoices();
   rebuildCopilotChoices();
   rebuildClaudeCodeChoices();
+  rebuildPiomoChoices();
   const choices = allChoices();
   const initialApiId = chooseInitialApiId(apiModelChoices, models);
   const preferred = loadAgentModelPref();
@@ -277,7 +312,8 @@ export function applyAgentModelStatus(
     : choices.some((choice) => choice.id === snapshot.activeId) ? snapshot.activeId : '';
   commitChoices(
     choices,
-    preserved || codexModelChoices[0]?.id || claudeCodeModelChoices[0]?.id || initialApiId || choices[0]?.id || '',
+    preserved || codexModelChoices[0]?.id || claudeCodeModelChoices[0]?.id || piomoModelChoices[0]?.id
+      || initialApiId || choices[0]?.id || '',
     true,
     apiModelChoices.find((choice) => choice.id === initialApiId),
   );
@@ -344,6 +380,22 @@ export function applyClaudeCodeAgentStatus(
   const preserved = choices.some((choice) => choice.id === preferred) ? preferred
     : choices.some((choice) => choice.id === snapshot.activeId) ? snapshot.activeId : '';
   commitChoices(choices, preserved || claudeCodeModelChoices[0]?.id || choices[0]?.id || '', true);
+}
+
+export function applyPiomoAgentStatus(
+  status: PiomoAgentStatus,
+  savedModel?: string,
+  discoveredModels?: readonly PiomoAgentModel[],
+): void {
+  piomoStatus = status;
+  piomoSavedModel = savedModel?.trim() ?? piomoSavedModel;
+  if (discoveredModels) piomoDiscoveredModels = discoveredModels;
+  rebuildPiomoChoices();
+  const choices = allChoices();
+  const preferred = loadAgentModelPref();
+  const preserved = choices.some((choice) => choice.id === preferred) ? preferred
+    : choices.some((choice) => choice.id === snapshot.activeId) ? snapshot.activeId : '';
+  commitChoices(choices, preserved || piomoModelChoices[0]?.id || choices[0]?.id || '', true);
 }
 
 export function getAgentModelSnapshot(): AgentModelSnapshot {

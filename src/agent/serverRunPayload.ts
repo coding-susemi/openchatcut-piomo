@@ -76,12 +76,12 @@ export async function buildPreparedServerRun(input: PrepareServerRunInput): Prom
       estimatedInputTokens,
     ),
     openAiApiMode: choice.openAiApiMode,
-    // Only the claude-code backend needs this: its tools run inside Claude
-    // Code's own MCP client, where the composer's auto-apply toggle would
+    // Only the claude-code and piomo backends need this: their tools run inside
+    // the CLI's own MCP client, where the composer's auto-apply toggle would
     // otherwise never reach the edit session. Every other backend executes
     // tools in-process and already reads the same toggle directly, so their
     // payloads — and their request digests — stay byte-identical.
-    ...(choice.backend === 'claude-code'
+    ...(choice.backend === 'claude-code' || choice.backend === 'piomo'
       ? { approvalMode: agentAutoApply() ? 'auto' as const : 'manual' as const }
       : {}),
   });

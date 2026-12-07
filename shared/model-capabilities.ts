@@ -3,7 +3,7 @@ import { LLM_PROVIDER_PRESETS, type LlmProvider } from './llm-providers.js';
 import { filterSelectableModels } from './model-retirements.js';
 
 export const MODEL_CAPABILITY_OVERRIDES_KEY = 'AGENT_MODEL_CAPABILITY_OVERRIDES';
-export type ModelBackend = 'api' | 'codex' | 'copilot' | 'claude-code';
+export type ModelBackend = 'api' | 'codex' | 'copilot' | 'claude-code' | 'piomo';
 export type ModelCapabilitySource = 'catalog' | 'provider-fallback' | 'settings-override';
 
 export interface ModelIdentity {
@@ -122,7 +122,8 @@ function parseIdentity(value: Record<string, unknown>): ModelIdentity {
   const backend = value.backend;
   const provider = value.provider;
   const modelId = typeof value.modelId === 'string' ? value.modelId.trim() : '';
-  if (backend !== 'api' && backend !== 'codex' && backend !== 'copilot' && backend !== 'claude-code') {
+  if (backend !== 'api' && backend !== 'codex' && backend !== 'copilot' && backend !== 'claude-code'
+    && backend !== 'piomo') {
     throw new Error('Invalid model capability backend.');
   }
   if (typeof provider !== 'string' || !PROVIDERS.has(provider)) throw new Error('Invalid model capability provider.');
