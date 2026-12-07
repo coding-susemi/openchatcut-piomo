@@ -116,6 +116,16 @@ const codexExecution = resolveRunExecution({ backend: 'codex', reasoningEffort: 
 const codexDefault = resolveRunExecution({ backend: 'codex' }, validatedRequest, 'http://localhost:5199', false);
 assert.equal(codexExecution.reasoningEffort, 'max');
 assert.equal(codexDefault.reasoningEffort, undefined, 'omitting an effort leaves the Codex default in charge');
+const piomoExecution = resolveRunExecution({ backend: 'piomo', reasoningEffort: 'xhigh' },
+  validatedRequest, 'http://localhost:5199', false);
+const piomoDefault = resolveRunExecution({ backend: 'piomo' }, validatedRequest, 'http://localhost:5199', false);
+assert.equal(piomoExecution.reasoningEffort, 'xhigh', 'PIOMO accepts the selected thinking level');
+assert.equal(piomoDefault.reasoningEffort, undefined, 'omitting an effort leaves the PIOMO default in charge');
+assert.notEqual(
+  runRequestDigests(validatedRequest, piomoExecution, false, 'gen').requestShapeHash,
+  runRequestDigests(validatedRequest, piomoDefault, false, 'gen').requestShapeHash,
+  'idempotent run admission includes an explicit PIOMO effort',
+);
 assert.notEqual(
   runRequestDigests(validatedRequest, codexExecution, false, 'gen').requestShapeHash,
   runRequestDigests(validatedRequest, codexDefault, false, 'gen').requestShapeHash,

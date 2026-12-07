@@ -2,6 +2,7 @@ import type { CodexAgentModel, CodexAgentStatus } from '../../shared/codex-agent
 import type { CopilotAgentModel, CopilotAgentStatus } from '../../shared/copilot-agent';
 import type { ClaudeCodeAgentModel, ClaudeCodeAgentStatus } from '../../shared/claude-code-agent';
 import type { PiomoAgentModel, PiomoAgentStatus } from '../../shared/piomo-agent';
+import { piomoProviderLabel } from '../../shared/piomo-agent';
 import { loadAgentModelPref, saveAgentModelPref } from '../persist/sessionPrefs';
 import {
   LLM_PROVIDER_PRESETS,
@@ -19,6 +20,7 @@ import {
   parseModelCapabilityOverrides,
   resolveCopilotModelCapabilities,
   resolveModelCapabilities,
+  resolvePiomoModelCapabilities,
   type ModelCapabilities,
   type ModelCapabilityOverride,
   type ModelIdentity,
@@ -39,21 +41,24 @@ export interface AgentModelChoice {
   readonly openAiApiMode?: OpenAiApiMode;
   readonly reasoningEffort?: string;
   readonly codexReasoningEfforts?: readonly string[];
+  readonly piomoProvider?: string;
+  readonly piomoAuthenticated?: boolean;
   readonly capabilities: ModelCapabilities;
 }
 
-export interface CodexReasoningOverride {
+export interface ReasoningOverride {
   readonly modelId: string;
   /** null uses the model default instead of the application setting. */
   readonly effort: string | null;
 }
 
-export function codexReasoningOverrideFor(
+export function reasoningOverrideFor(
   choice: AgentModelChoice | undefined,
-  override: CodexReasoningOverride | undefined,
+  override: ReasoningOverride | undefined,
 ): string | null | undefined {
-  if (choice?.backend !== 'codex' || override?.modelId !== choice.id) return undefined;
-  return override.effort === null || choice.codexReasoningEfforts?.includes(override.effort)
+  if (!choice || override?.modelId !== choice.id) return undefined;
+  const supported = choice.codexReasoningEfforts ?? choice.capabilities.reasoningEfforts.value;
+  return override.effort === null || supported.includes(override.effort)
     ? override.effort : undefined;
 }
 
@@ -83,6 +88,7 @@ let claudeCodeSavedModel = '';
 let claudeCodeDiscoveredModels: readonly ClaudeCodeAgentModel[] = [];
 let piomoStatus: PiomoAgentStatus | null = null;
 let piomoSavedModel = '';
+let piomoSavedReasoningEffort = '';
 let piomoDiscoveredModels: readonly PiomoAgentModel[] = [];
 const listeners = new Set<() => void>();
 
@@ -187,26 +193,53 @@ function rebuildPiomoChoices(): void {
     return;
   }
   const savedModel = piomoSavedModel.trim();
-  const entries: readonly Pick<PiomoAgentModel, 'id'>[] = piomoDiscoveredModels.length > 0
+  const entries: readonly PiomoAgentModel[] = piomoDiscoveredModels.length > 0
     ? piomoDiscoveredModels
-    : [{ id: savedModel || 'default' }];
+    : [fallbackPiomoModel(savedModel || 'default')];
   piomoModelChoices = entries.map((entry) => {
-    const model = entry.id;
     const identity: ModelIdentity = {
       backend: 'piomo',
       provider: 'anthropic',
-      modelId: model === 'default' ? 'piomo-default' : model,
+      modelId: entry.id === 'default' ? 'piomo-default' : entry.id,
     };
+    const capabilities = resolvePiomoModelCapabilities(identity, {
+      contextWindowTokens: entry.contextWindowTokens,
+      maxOutputTokens: entry.maxOutputTokens,
+      supportsThinking: entry.supportsThinking,
+      supportsImages: entry.supportsImages,
+    }, capabilityOverrides);
     return {
-      id: `piomo:${model}`,
+      id: `piomo:${entry.id}`,
       backend: 'piomo',
       provider: 'anthropic',
-      providerLabel: 'PIOMO',
-      model,
-      ...(model === savedModel ? { requestModel: model } : {}),
-      capabilities: modelCapabilities(identity),
+      providerLabel: entry.id === 'default' ? 'PIOMO' : `PIOMO · ${piomoProviderLabel(entry.provider)}`,
+      model: entry.id,
+      ...(entry.id === savedModel ? { requestModel: entry.id } : {}),
+      reasoningEffort: selectedReasoningEffort(piomoSavedReasoningEffort, capabilities),
+      piomoProvider: entry.provider,
+      piomoAuthenticated: entry.authenticated,
+      capabilities,
     };
   });
+}
+
+function fallbackPiomoModel(id: string): PiomoAgentModel {
+  const slash = id.indexOf('/');
+  const provider = slash > 0 ? id.slice(0, slash) : 'piomo';
+  const model = slash > 0 ? id.slice(slash + 1) : id;
+  return {
+    id,
+    label: id,
+    provider,
+    model,
+    contextWindowTokens: null,
+    maxOutputTokens: null,
+    supportsThinking: true,
+    supportsImages: false,
+    authenticated: false,
+    subscription: false,
+    isDefault: true,
+  };
 }
 function rebuildCodexChoices(): void {
   if (!codexStatus?.installed || codexStatus.account?.type === 'apiKey') {
@@ -301,6 +334,7 @@ export function applyAgentModelStatus(
   copilotSavedReasoningEffort = models.COPILOT_REASONING_EFFORT?.trim() ?? copilotSavedReasoningEffort;
   claudeCodeSavedModel = models.CLAUDE_CODE_MODEL?.trim() ?? claudeCodeSavedModel;
   piomoSavedModel = models.PIOMO_MODEL?.trim() ?? piomoSavedModel;
+  piomoSavedReasoningEffort = models.PIOMO_REASONING_EFFORT?.trim() ?? piomoSavedReasoningEffort;
   rebuildCodexChoices();
   rebuildCopilotChoices();
   rebuildClaudeCodeChoices();
@@ -386,16 +420,25 @@ export function applyPiomoAgentStatus(
   status: PiomoAgentStatus,
   savedModel?: string,
   discoveredModels?: readonly PiomoAgentModel[],
+  savedReasoningEffort?: string,
 ): void {
   piomoStatus = status;
   piomoSavedModel = savedModel?.trim() ?? piomoSavedModel;
+  piomoSavedReasoningEffort = savedReasoningEffort?.trim() ?? piomoSavedReasoningEffort;
   if (discoveredModels) piomoDiscoveredModels = discoveredModels;
   rebuildPiomoChoices();
   const choices = allChoices();
   const preferred = loadAgentModelPref();
   const preserved = choices.some((choice) => choice.id === preferred) ? preferred
     : choices.some((choice) => choice.id === snapshot.activeId) ? snapshot.activeId : '';
-  commitChoices(choices, preserved || piomoModelChoices[0]?.id || choices[0]?.id || '', true);
+  const defaultPiomo = piomoModelChoices.find((choice) => (
+    choice.model === piomoDiscoveredModels.find((model) => model.isDefault)?.id
+  ));
+  commitChoices(
+    choices,
+    preserved || defaultPiomo?.id || piomoModelChoices[0]?.id || choices[0]?.id || '',
+    true,
+  );
 }
 
 export function getAgentModelSnapshot(): AgentModelSnapshot {

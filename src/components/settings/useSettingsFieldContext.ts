@@ -25,7 +25,10 @@ export function useSettingsFieldContext(
   );
   const copilot = useCopilotSettings(copilotEnabled);
   const claudeCode = useClaudeCodeSettings(modelValue(status, 'CLAUDE_CODE_MODEL'));
-  const piomo = usePiomoSettings(modelValue(status, 'PIOMO_MODEL'));
+  const piomo = usePiomoSettings(
+    modelValue(status, 'PIOMO_MODEL'),
+    modelValue(status, 'PIOMO_REASONING_EFFORT'),
+  );
   const onStage = (field: SettingsField, raw: string): void => {
     const staged = stageFieldValue(values, field, raw, status, codex.models, autoClearedEffort);
     setValues(staged.values);

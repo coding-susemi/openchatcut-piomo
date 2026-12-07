@@ -1,6 +1,7 @@
 import modelsDevCatalog from '../assets/model-capabilities/models-dev.json' with { type: 'json' };
 import { LLM_PROVIDER_PRESETS, type LlmProvider } from './llm-providers.js';
 import { filterSelectableModels } from './model-retirements.js';
+import { PIOMO_REASONING_EFFORTS } from './piomo-agent.js';
 
 export const MODEL_CAPABILITY_OVERRIDES_KEY = 'AGENT_MODEL_CAPABILITY_OVERRIDES';
 export type ModelBackend = 'api' | 'codex' | 'copilot' | 'claude-code' | 'piomo';
@@ -399,6 +400,65 @@ export function resolveCopilotModelCapabilities(
   const efforts = override?.reasoningEfforts !== undefined
     ? exact(override.reasoningEfforts, 'settings-override')
     : exact(facts.reasoningEfforts, 'catalog');
+  const defaultEffort = override?.defaultReasoningEffort
+    ? exact(override.defaultReasoningEffort, 'settings-override')
+    : undefined;
+  return {
+    contextWindowTokens: context,
+    maxInputTokens: input,
+    maxOutputTokens: output,
+    supportsTools: tools,
+    supportsImages: images,
+    supportsReasoning: reasoning,
+    reasoningEfforts: efforts,
+    ...(defaultEffort ? { defaultReasoningEffort: defaultEffort } : {}),
+  };
+}
+
+export interface PiomoModelFacts {
+  readonly contextWindowTokens: number | null;
+  readonly maxOutputTokens: number | null;
+  readonly supportsThinking: boolean;
+  readonly supportsImages: boolean;
+}
+
+export function resolvePiomoModelCapabilities(
+  identity: ModelIdentity,
+  facts: PiomoModelFacts,
+  records: readonly ModelCapabilityOverride[] = [],
+): ModelCapabilities {
+  const override = findModelCapabilityOverride(records, identity);
+  const reportedContext = positiveInteger(facts.contextWindowTokens);
+  const context = override?.contextWindowTokens !== undefined
+    ? exact(override.contextWindowTokens, 'settings-override')
+    : reportedContext
+      ? exact(reportedContext, 'catalog')
+      : fallback(UNKNOWN_CONTEXT_TOKENS);
+  const reportedOutput = positiveInteger(facts.maxOutputTokens);
+  const outputValue = Math.min(
+    override?.maxOutputTokens ?? reportedOutput ?? UNKNOWN_OUTPUT_TOKENS,
+    context.value,
+  );
+  const output = override?.maxOutputTokens !== undefined
+    ? exact(outputValue, 'settings-override')
+    : reportedOutput
+      ? exact(outputValue, 'catalog')
+      : fallback(outputValue);
+  const input = override?.maxInputTokens !== undefined
+    ? exact(Math.min(override.maxInputTokens, context.value), 'settings-override')
+    : fallback(Math.max(1, context.value - output.value));
+  const tools = override?.supportsTools !== undefined
+    ? exact(override.supportsTools, 'settings-override')
+    : exact(true, 'catalog');
+  const images = override?.supportsImages !== undefined
+    ? exact(override.supportsImages, 'settings-override')
+    : exact(facts.supportsImages, 'catalog');
+  const reasoning = override?.supportsReasoning !== undefined
+    ? exact(override.supportsReasoning, 'settings-override')
+    : exact(facts.supportsThinking, 'catalog');
+  const efforts = override?.reasoningEfforts !== undefined
+    ? exact(override.reasoningEfforts, 'settings-override')
+    : exact(facts.supportsThinking ? PIOMO_REASONING_EFFORTS : [], 'catalog');
   const defaultEffort = override?.defaultReasoningEffort
     ? exact(override.defaultReasoningEffort, 'settings-override')
     : undefined;

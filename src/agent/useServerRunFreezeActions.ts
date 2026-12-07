@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { t } from '../i18n/locale';
 import type { ServerRunState } from './serverRunState';
 import {
   clearStoredServerRun,
@@ -25,7 +26,7 @@ export async function endFrozenServerRun(projectId: string, state: ServerRunStat
   try {
     await settleServerRun(projectId, stored.runId, {
       status: 'interrupted',
-      summary: '用户结束了暂停的服务端任务。',
+      summary: t('用户结束了暂停的服务端任务。'),
     }, true);
   } catch (error) {
     state.appendMessage({ role: 'error', text: `结束任务尚未获得服务端确认，恢复凭据已保留：${error instanceof Error ? error.message : String(error)}` });

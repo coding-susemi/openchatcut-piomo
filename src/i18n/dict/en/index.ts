@@ -2,6 +2,7 @@
 // Each field file is filled exclusively by the corresponding scanning and swapping work line and does not touch each other to avoid merge conflicts.
 import audio from './audio';
 import captions from './captions';
+import catalog from './catalog';
 import chat from './chat';
 import components from './components';
 import editor from './editor';
@@ -20,6 +21,6 @@ import transcript from './transcript';
 
 export const EN: Record<string, string> = Object.assign(
   {},
-  audio, captions, chat, components, editor, exportPanel, fx, generate,
+  audio, captions, catalog, chat, components, editor, exportPanel, fx, generate,
   library, media, progress, review, script, settings, timeline, topbar, transcript,
 );

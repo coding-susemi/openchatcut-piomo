@@ -15,6 +15,7 @@ import {
   type ModelBackend,
   type ModelCapabilities,
 } from '../../shared/model-capabilities';
+import { isPiomoReasoningEffort } from '../../shared/piomo-agent';
 import { getKey } from '../keystore';
 import {
   canonicalServerRunToolCatalog,
@@ -339,7 +340,11 @@ async function executeRunTurns(
         return (await import('./claude-code-turn')).executeServerClaudeCodeTurn(subprocessTurnInput);
       }
       if (plan.backend === 'piomo') {
-        return (await import('./piomo-turn')).executeServerPiomoTurn(subprocessTurnInput);
+        return (await import('./piomo-turn')).executeServerPiomoTurn({
+          ...subprocessTurnInput,
+          reasoningEffort: isPiomoReasoningEffort(input.reasoningEffort)
+            ? input.reasoningEffort : null,
+        });
       }
       return (await import('./copilot-turn')).executeServerCopilotTurn({
         ...subprocessTurnInput,

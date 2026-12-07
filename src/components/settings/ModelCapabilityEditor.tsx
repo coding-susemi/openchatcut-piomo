@@ -4,11 +4,13 @@ import {
   findModelCapabilityOverride,
   parseModelCapabilityOverrides,
   resolveModelCapabilities,
+  resolvePiomoModelCapabilities,
   serializeModelCapabilityOverrides,
   updateModelCapabilityOverride,
   type ModelBackend,
   type ModelCapabilities,
   type ModelCapabilityOverride,
+  type PiomoModelFacts,
 } from '../../../shared/model-capabilities';
 import { useT } from '../../i18n/locale';
 import { theme } from '../../theme';
@@ -19,6 +21,7 @@ interface ModelCapabilityEditorProps {
   readonly modelId: string;
   readonly rawOverrides: string;
   readonly onChange: (value: string) => void;
+  readonly piomoFacts?: PiomoModelFacts;
 }
 
 type OverridePatch = Parameters<typeof updateModelCapabilityOverride>[2];
@@ -82,7 +85,7 @@ function NumericOverride({ label, value, resolved, minimum, onCommit }: {
 }
 
 export function ModelCapabilityEditor({
-  backend, provider, modelId, rawOverrides, onChange,
+  backend, provider, modelId, rawOverrides, onChange, piomoFacts,
 }: ModelCapabilityEditorProps) {
   const t = useT();
   const [error, setError] = useState('');
@@ -90,8 +93,13 @@ export function ModelCapabilityEditor({
   const identity = { backend, provider, modelId: modelId.trim() } as const;
   const records = parseRecords(rawOverrides);
   const override = findModelCapabilityOverride(records, identity);
-  const resolved = resolveModelCapabilities(identity, records);
-  const inherited = resolveModelCapabilities(identity);
+  const resolve = (overrides: readonly ModelCapabilityOverride[]): ModelCapabilities => (
+    backend === 'piomo' && piomoFacts
+      ? resolvePiomoModelCapabilities(identity, piomoFacts, overrides)
+      : resolveModelCapabilities(identity, overrides)
+  );
+  const resolved = resolve(records);
+  const inherited = resolve([]);
   const update = (patch: OverridePatch): void => {
     try {
       const next = updateModelCapabilityOverride(records, identity, patch);

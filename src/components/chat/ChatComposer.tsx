@@ -429,8 +429,8 @@ export function ChatComposer(props: ChatComposerProps) {
       {pop === 'model' && (
         <ComposerModelPicker
           anchor={popAnchor} onClose={closePop} view={modelView}
-          codexReasoningOverride={props.codexReasoningOverride}
-          onCodexReasoningOverrideChange={props.onCodexReasoningOverrideChange}
+          reasoningOverride={props.reasoningOverride}
+          onReasoningOverrideChange={props.onReasoningOverrideChange}
         />
       )}
       {pop === 'settings' && (

@@ -3,7 +3,7 @@ import type { ProjectDoc } from '../editor/types';
 import type { AgentSettings } from './settings/agentSettings';
 import { agentAutoApply } from './approval-mode';
 import { buildAgentSystemPrompt } from './systemPrompt';
-import { codexReasoningOverrideFor, type AgentModelChoice } from './model-selection';
+import { reasoningOverrideFor, type AgentModelChoice } from './model-selection';
 import { describeImagesForTextModel } from './vision';
 import { resolveVisionModel } from './visionConfig';
 import { withoutModelImages } from './messages';
@@ -56,8 +56,8 @@ export async function buildPreparedServerRun(input: PrepareServerRunInput): Prom
     [...modelMessages, { role: 'user', content } as (typeof modelMessages)[number]],
     systemPrompt,
   );
-  const effortOverride = codexReasoningOverrideFor(choice, options.codexReasoningOverride);
-  const reasoningEffort = choice.backend === 'codex' || choice.backend === 'copilot'
+  const effortOverride = reasoningOverrideFor(choice, options.reasoningOverride);
+  const reasoningEffort = choice.backend === 'codex' || choice.backend === 'copilot' || choice.backend === 'piomo'
     ? (effortOverride === undefined ? choice.reasoningEffort : effortOverride ?? undefined)
     : undefined;
   const payload = buildServerRunPayload(projectId, content, sendOptions, {

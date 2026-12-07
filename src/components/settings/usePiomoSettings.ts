@@ -107,14 +107,14 @@ function usePiomoModels(enabled: boolean) {
   return { models, busy, error, discoverModels, reset };
 }
 
-export function usePiomoSettings(savedModel?: string): PiomoSettingsController {
+export function usePiomoSettings(savedModel?: string, savedReasoningEffort?: string): PiomoSettingsController {
   const remote = usePiomoStatusControl();
   const models = usePiomoModels(remote.state.status?.installed === true);
   useEffect(() => {
     if (remote.state.status) {
-      applyPiomoAgentStatus(remote.state.status, savedModel, models.models);
+      applyPiomoAgentStatus(remote.state.status, savedModel, models.models, savedReasoningEffort);
     }
-  }, [models.models, remote.state.status, savedModel]);
+  }, [models.models, remote.state.status, savedModel, savedReasoningEffort]);
   return {
     status: remote.state.status,
     loading: remote.state.loading,

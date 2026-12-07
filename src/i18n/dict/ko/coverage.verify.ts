@@ -16,4 +16,13 @@ const mismatched = Object.entries(KO)
   .map(([key, korean]) => `${key} → ${korean}`);
 assert.deepEqual(mismatched, [], `Korean placeholders differ from the source entry:\n${mismatched.join('\n')}`);
 
-console.log(`ko coverage.verify: ${Object.keys(KO).length} Korean entries keep their placeholders`);
+const missing = Object.keys(EN).filter((key) => !(key in KO)).sort((a, b) => a.localeCompare(b));
+assert.deepEqual(missing, [], `Korean dictionary is missing ${missing.length} entries:\n${missing.join('\n')}`);
+
+const CJK = /[\u3400-\u9fff]/;
+const chinese = Object.entries(KO)
+  .filter(([, value]) => CJK.test(value))
+  .map(([key, value]) => `${key} → ${value}`);
+assert.deepEqual(chinese, [], `Korean values still contain Chinese:\n${chinese.join('\n')}`);
+
+console.log(`ko coverage.verify: ${Object.keys(KO).length} Korean entries keep their placeholders and contain no Chinese`);

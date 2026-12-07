@@ -117,7 +117,7 @@ function sequence(events: readonly PiomoTurnStreamEvent[]): ServerPiomoTurnDeps 
   const firstRun = makeRun();
   await executeServerPiomoTurn(makeInput(firstRun), deps);
   const secondRun = makeRun();
-  const secondInput = makeInput(secondRun);
+  const secondInput = { ...makeInput(secondRun), reasoningEffort: 'max' as const };
   secondInput.messages = [
     { role: 'user', content: 'Find media.' },
     { role: 'assistant', content: 'ok' },
@@ -127,6 +127,7 @@ function sequence(events: readonly PiomoTurnStreamEvent[]): ServerPiomoTurnDeps 
   assert.equal(requests.length, 2);
   assert.equal(requests[0]?.sessionId, undefined, 'the first turn cold-starts');
   assert.equal(requests[1]?.sessionId, 'stable-session', 'the second turn resumes the CLI session');
+  assert.equal(requests[1]?.reasoningEffort, 'max', 'the turn carries the selected thinking level');
   assert.match(requests[1]?.prompt ?? '', /Now trim it\./);
   assert.doesNotMatch(requests[1]?.prompt ?? '', /Find media\./, 'resume does not re-send old history');
 }

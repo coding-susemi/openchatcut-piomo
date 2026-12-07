@@ -13,7 +13,7 @@ import type { EditorDragPayload } from '../../editor/editorDrag';
 import { preloadAgentRuntime, type DisplayMessage } from '../../agent/agent-session';
 import type { AgentController } from '../../agent/useAgent';
 import { useExternalAgentBridge, type ExternalProposalController } from '../../agent/useExternalAgentBridge';
-import { getAgentModelSnapshot, isAgentModelReady, type CodexReasoningOverride } from '../../agent/model-selection';
+import { getAgentModelSnapshot, isAgentModelReady, type ReasoningOverride } from '../../agent/model-selection';
 import { refPromptToken, onSelectionRef, setSelectionRefMode } from '../../agent/selection-refs';
 import { setAgentAutoApply } from '../../agent/approval-mode';
 import type { AgentSettings } from '../../agent/settings/agentSettings';
@@ -79,8 +79,8 @@ export interface ChatComposerController {
   setAutoApply: StateSetter<boolean>;
   agentSettings: AgentSettings;
   patchAgent: (patch: Partial<AgentSettings>) => void;
-  codexReasoningOverride: CodexReasoningOverride | undefined;
-  setCodexReasoningOverride: StateSetter<CodexReasoningOverride | undefined>;
+  reasoningOverride: ReasoningOverride | undefined;
+  setReasoningOverride: StateSetter<ReasoningOverride | undefined>;
   enhancing: boolean;
   setEnhancing: StateSetter<boolean>;
   selectedRefs: RefItem[];
@@ -133,7 +133,7 @@ function useComposerState(projectId: string): ChatComposerController {
   // Keep the mode-aware system prompt aligned with the persisted composer preference.
   useEffect(() => { setAgentAutoApply(autoApply); }, [autoApply]);
   const [agentSettings, setAgentSettingsState] = useState<AgentSettings>(() => loadAgentSettings());
-  const [codexReasoningOverride, setCodexReasoningOverride] = useState<CodexReasoningOverride>();
+  const [reasoningOverride, setReasoningOverride] = useState<ReasoningOverride>();
   const patchAgent = useCallback((patch: Partial<AgentSettings>) => {
     setAgentSettingsState((prev) => {
       const next = { ...prev, ...patch };
@@ -164,7 +164,7 @@ function useComposerState(projectId: string): ChatComposerController {
   }, [commitAttachmentLifecycle]);
   return {
     input, setInput, mode, setMode, autoApply, setAutoApply, agentSettings, patchAgent,
-    codexReasoningOverride, setCodexReasoningOverride,
+    reasoningOverride, setReasoningOverride,
     enhancing, setEnhancing,
     selectedRefs, selectedRefsRef, commitSelectedRefs, attachmentLifecycle,
     attachmentLifecycleRef, commitAttachmentLifecycle, invalidateAttachmentDraft,
@@ -181,7 +181,7 @@ function useComposerProject(composer: ChatComposerController, projectId: string)
     commitSelectedRefs,
     setPasteError,
     setVisibleMessageCount,
-    setCodexReasoningOverride,
+    setReasoningOverride,
     input,
     mode,
     autoApply,
@@ -193,12 +193,12 @@ function useComposerProject(composer: ChatComposerController, projectId: string)
     commitSelectedRefs([]);
     setPasteError(null);
     setVisibleMessageCount(MESSAGE_WINDOW_SIZE);
-    setCodexReasoningOverride(undefined);
+    setReasoningOverride(undefined);
   }, [
     commitSelectedRefs,
     invalidateAttachmentDraft,
     projectId,
-    setCodexReasoningOverride,
+    setReasoningOverride,
     setInput,
     setMode,
     setPasteError,
@@ -408,7 +408,7 @@ export function useChatPanelController(props: ChatPanelProps): ChatPanelControll
     props.ctx,
     props.projectId,
     composer.agentSettings.serverRun,
-    composer.codexReasoningOverride,
+    composer.reasoningOverride,
   );
   const externalProposal = useExternalAgentBridge(props.ctx, props.projectId);
   const scroll = useChatScrollController();

@@ -8,7 +8,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { resolveModelCapabilities } from '../../../shared/model-capabilities';
-import type { AgentModelChoice, CodexReasoningOverride } from '../../agent/model-selection';
+import type { AgentModelChoice, ReasoningOverride } from '../../agent/model-selection';
 
 const localeModuleId = '\0workflow-picker-test-locale';
 const vite = await createServer({
@@ -42,7 +42,7 @@ try {
     capabilities: resolveModelCapabilities({ backend: 'codex', provider: 'openai', modelId: 'test-model' }),
     reasoningEffort: 'max', codexReasoningEfforts: ['low', 'high', 'max'],
   };
-  const reasoningMarkup = (override?: CodexReasoningOverride, choice = model) =>
+  const reasoningMarkup = (override?: ReasoningOverride, choice = model) =>
     renderToStaticMarkup(createElement(CodexReasoningPicker, { model: choice, override, onChange: () => undefined }));
   const inherited = reasoningMarkup();
   assert.match(inherited, /<option value="" selected="">沿用设置（max）<\/option>/);
@@ -80,7 +80,7 @@ try {
     onSubmit: () => undefined,
     onStop: () => undefined,
     onEnhance: () => undefined,
-    onCodexReasoningOverrideChange: () => undefined,
+    onReasoningOverrideChange: () => undefined,
     enhancing: false,
     running: false,
     mode: 'agent',

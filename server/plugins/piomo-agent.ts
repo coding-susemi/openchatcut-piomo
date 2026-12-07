@@ -9,11 +9,18 @@ import type {
   PiomoTurnRequest,
   PiomoTurnStreamEvent,
 } from '../../shared/piomo-agent.ts';
+import {
+  isPiomoReasoningEffort,
+  isPiomoSubscriptionProvider,
+  piomoDefaultModelId,
+  piomoProviderOrder,
+} from '../../shared/piomo-agent.ts';
 import { externalMcpToken } from '../editor-auth.ts';
 import { getKey } from '../keystore.ts';
 import { inspectPiomoInstallation, type PiomoInstallation } from '../piomo/installation.ts';
 import { piomoCommand } from '../piomo/command.ts';
 import { runPiomoTurn } from '../piomo/turn-runner.ts';
+import { readPiomoAuthenticatedProviders } from '../piomo/auth.ts';
 
 const JSON_BODY_LIMIT = 4 * 1024 * 1024;
 const MODELS_TIMEOUT_MS = 60_000;
@@ -116,12 +123,17 @@ async function piomoStatus(): Promise<PiomoAgentStatus> {
 }
 
 /** Table rows look like: opencode  deepseek-v4-flash  1M  384K  yes  no */
-export function parsePiomoModelList(output: string): PiomoAgentModel[] {
+export function parsePiomoModelList(
+  output: string,
+  authenticatedProviders: ReadonlySet<string> = new Set(),
+  savedModel = getKey('PIOMO_MODEL').trim(),
+): PiomoAgentModel[] {
   const seen = new Set<string>();
   const models: PiomoAgentModel[] = [];
   for (const rawLine of output.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || /^provider\s+/i.test(line) || line.startsWith('-')) continue;
+    if (!line || /^provider\s+model\s+context/i.test(line) || line.startsWith('-')) continue;
+    if (/^(warn|warning|error):/i.test(line)) continue;
     const cells = line.split(/\s{2,}/).map((cell) => cell.trim()).filter(Boolean);
     if (cells.length < 2) continue;
     const [provider, model] = cells;
@@ -130,17 +142,45 @@ export function parsePiomoModelList(output: string): PiomoAgentModel[] {
     const id = provider + '/' + model;
     if (seen.has(id)) continue;
     seen.add(id);
-    models.push({ id, label: provider + ' / ' + model, isDefault: false });
-    if (models.length >= 500) break;
+    models.push({
+      id,
+      label: provider + ' / ' + model,
+      provider,
+      model,
+      contextWindowTokens: tokenCount(cells[2]),
+      maxOutputTokens: tokenCount(cells[3]),
+      supportsThinking: cells[4] === 'yes',
+      supportsImages: cells[5] === 'yes',
+      authenticated: authenticatedProviders.has(provider),
+      subscription: isPiomoSubscriptionProvider(provider),
+      isDefault: false,
+    });
   }
-  const saved = getKey('PIOMO_MODEL').trim();
-  const first = models.findIndex((model) => model.id === saved);
-  const defaultIndex = first >= 0 ? first : 0;
-  return models.map((model, index) => ({ ...model, isDefault: index === defaultIndex }));
+  const providerRank = new Map(piomoProviderOrder(models).map((provider, index) => [provider, index]));
+  models.sort((first, second) => (
+    (providerRank.get(first.provider) ?? Number.MAX_SAFE_INTEGER)
+    - (providerRank.get(second.provider) ?? Number.MAX_SAFE_INTEGER)
+    || first.model.localeCompare(second.model)
+  ));
+  const saved = savedModel.trim();
+  const defaultId = models.some((model) => model.id === saved) ? saved : piomoDefaultModelId(models);
+  return models.map((model) => ({ ...model, isDefault: model.id === defaultId }));
+}
+
+function tokenCount(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const match = /^(\d+(?:\.\d+)?)([KkMm]?)$/.exec(raw);
+  if (!match) return null;
+  const unit = match[2]?.toLowerCase();
+  const multiplier = unit === 'k' ? 1_000 : unit === 'm' ? 1_000_000 : 1;
+  const value = Math.round(Number(match[1]) * multiplier);
+  return value > 0 ? value : null;
 }
 
 interface ModelsCache {
   readonly path: string;
+  readonly authKey: string;
+  readonly savedModel: string;
   readonly expiresAt: number;
   readonly models: readonly PiomoAgentModel[];
 }
@@ -150,7 +190,14 @@ let modelsCache: ModelsCache | null = null;
 async function piomoModels(): Promise<PiomoAgentModelsResponse> {
   const installation = await inspectPiomoInstallation(getKey('PIOMO_CLI_PATH'));
   if (!installation.path) return { models: [], error: unavailableMessage(installation) };
-  if (modelsCache && modelsCache.path === installation.path && modelsCache.expiresAt > Date.now()) {
+  const authenticated = await readPiomoAuthenticatedProviders();
+  const authKey = [...authenticated].sort().join(',');
+  const savedModel = getKey('PIOMO_MODEL').trim();
+  if (modelsCache
+    && modelsCache.path === installation.path
+    && modelsCache.authKey === authKey
+    && modelsCache.savedModel === savedModel
+    && modelsCache.expiresAt > Date.now()) {
     return { models: modelsCache.models };
   }
   const command = piomoCommand(installation.path, ['--list-models']);
@@ -168,12 +215,18 @@ async function piomoModels(): Promise<PiomoAgentModelsResponse> {
       resolve({ models: [], error: detail || 'Could not read the PIOMO model list.' });
       return;
     }
-    const models = parsePiomoModelList(stdout);
+    const models = parsePiomoModelList(stdout, authenticated, savedModel);
     if (models.length === 0) {
       resolve({ models: [], error: 'PIOMO returned an empty model list.' });
       return;
     }
-    modelsCache = { path: installation.path!, expiresAt: Date.now() + MODELS_TTL_MS, models };
+    modelsCache = {
+      path: installation.path!,
+      authKey,
+      savedModel,
+      expiresAt: Date.now() + MODELS_TTL_MS,
+      models,
+    };
     resolve({ models });
   });
   return promise;
@@ -189,6 +242,8 @@ function parsePiomoTurnRequest(body: Record<string, unknown>): PiomoTurnRequest 
     ...(typeof body.sessionId === 'string' && body.sessionId ? { sessionId: body.sessionId } : {}),
     ...(body.approvalMode === 'auto' || body.approvalMode === 'manual'
       ? { approvalMode: body.approvalMode } : {}),
+    ...(isPiomoReasoningEffort(body.reasoningEffort)
+      ? { reasoningEffort: body.reasoningEffort } : {}),
   };
 }
 

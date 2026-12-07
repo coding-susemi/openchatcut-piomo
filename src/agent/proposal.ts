@@ -8,6 +8,7 @@
 import type { AnyAction } from '../editor/store';
 import type { ProjectDoc, TimelineState } from '../editor/types';
 import { migrateProjectDoc } from '../persist/projectStore';
+import { t } from '../i18n/locale';
 
 export interface Operation {
   tool: string;
@@ -165,7 +166,7 @@ export function buildProposal(
 ): BuiltProposal {
   const compacted = compactOperations(operations);
   const totalImpact = impactOf(compacted.flatMap((o) => o.actions));
-  const summary = assistantText.trim() || `${compacted.length} 项编辑`;
+  const summary = assistantText.trim() || t('{count} 项编辑', { count: compacted.length });
   return {
     id: crypto.randomUUID(),
     title: 'Agent 编辑提案',

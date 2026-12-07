@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  applyClaudeCodeAgentStatus, getAgentModelSnapshot, isAgentModelReady, type AgentModelSnapshot,
+  applyClaudeCodeAgentStatus, applyPiomoAgentStatus, getAgentModelSnapshot, isAgentModelReady, type AgentModelSnapshot,
 } from './model-selection';
 import {
   parseModelCapabilityOverrides,
@@ -147,5 +147,37 @@ assert.equal(claudeCodeChoice!.provider, 'anthropic');
 assert.equal(claudeCodeChoice!.model, 'sonnet');
 assert.equal(claudeCodeSnapshot.activeId, 'claude-code:sonnet',
   'the sole claude-code choice becomes active when nothing else is configured');
+
+applyPiomoAgentStatus({ installed: true, version: '5.1.81', path: 'omo' }, '', undefined, 'high');
+const piomoFallback = getAgentModelSnapshot().choices.find((choice) => choice.backend === 'piomo');
+assert.equal(piomoFallback?.id, 'piomo:default', 'an installed CLI keeps a usable default before discovery');
+assert.equal(piomoFallback?.model, 'default');
+
+applyPiomoAgentStatus({ installed: true, version: '5.1.81', path: 'omo' }, '', [{
+  id: 'opencode-go/deepseek-v4.1-flash',
+  label: 'opencode-go / deepseek-v4.1-flash',
+  provider: 'opencode-go',
+  model: 'deepseek-v4.1-flash',
+  contextWindowTokens: 1_000_000,
+  maxOutputTokens: 384_000,
+  supportsThinking: true,
+  supportsImages: true,
+  authenticated: true,
+  subscription: true,
+  isDefault: true,
+}], 'high');
+const piomoChoice = getAgentModelSnapshot().choices.find((choice) => choice.backend === 'piomo');
+assert.equal(piomoChoice?.id, 'piomo:opencode-go/deepseek-v4.1-flash');
+assert.equal(piomoChoice?.piomoProvider, 'opencode-go');
+assert.equal(piomoChoice?.piomoAuthenticated, true);
+assert.equal(piomoChoice?.reasoningEffort, 'high');
+assert.deepEqual(piomoChoice?.capabilities.contextWindowTokens, {
+  value: 1_000_000, estimated: false, source: 'catalog',
+});
+assert.deepEqual(piomoChoice?.capabilities.maxOutputTokens, {
+  value: 384_000, estimated: false, source: 'catalog',
+});
+assert.equal(piomoChoice?.capabilities.supportsReasoning.value, true);
+assert.equal(piomoChoice?.capabilities.reasoningEfforts.value.includes('max'), true);
 
 console.log('model-selection.verify: ok');

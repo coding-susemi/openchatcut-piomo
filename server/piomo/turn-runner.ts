@@ -237,6 +237,7 @@ export async function runPiomoTurn(
     '--no-prompt-templates',
   ];
   if (request.model && request.model !== 'default') args.push('--model', request.model);
+  if (request.reasoningEffort) args.push('--thinking', request.reasoningEffort);
   const command = piomoCommand(piomoPath, args);
   const child = spawn(command.executable, command.args, {
     env: process.env,

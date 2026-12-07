@@ -74,6 +74,7 @@ import type { PiomoTurnStreamEvent } from '../../shared/piomo-agent';
     "const args = process.argv.slice(2);",
     "const sys = readFileSync(args[args.indexOf('--append-system-prompt') + 1], 'utf8');",
     "const ext = readFileSync(args[args.indexOf('--extension') + 1], 'utf8');",
+    "const thinking = args.includes('--thinking') ? args[args.indexOf('--thinking') + 1] : '';",
     "if (!sys.includes('OpenChatCut') || !ext.includes('registerMcpServer')) process.exit(9);",
     "let prompt = '';",
     "process.stdin.setEncoding('utf8');",
@@ -84,6 +85,7 @@ import type { PiomoTurnStreamEvent } from '../../shared/piomo-agent';
     "    { type: 'session', id: 'fake-session' },",
     "    { type: 'message_start', message: { role: 'assistant' } },",
     "    { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'PIOMO-OK' } },",
+    "    { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: ' THINKING=' + thinking } },",
     "    { type: 'message_end', message: { role: 'assistant', usage: { input: 10, output: 2 } } },",
     "    { type: 'agent_end', messages: [] },",
     "  ];",
@@ -105,6 +107,7 @@ import type { PiomoTurnStreamEvent } from '../../shared/piomo-agent';
       prompt: 'hello from verify',
       projectId: 'project-1',
       approvalMode: 'auto',
+      reasoningEffort: 'xhigh',
     }, 'http://127.0.0.1:5199/api/external-mcp/mcp', 'token-1', (event) => events.push(event), new AbortController().signal);
     promptText = readFileSync(promptPath, 'utf8');
   } finally {
@@ -113,6 +116,11 @@ import type { PiomoTurnStreamEvent } from '../../shared/piomo-agent';
   }
   assert.equal(promptText, 'hello from verify', 'the user prompt travels over stdin, not the command line');
   assert.equal(events.some((event) => event.type === 'text-delta' && event.delta === 'PIOMO-OK'), true);
+  assert.equal(
+    events.some((event) => event.type === 'text-delta' && event.delta === ' THINKING=xhigh'),
+    true,
+    'the selected reasoning effort reaches the CLI as --thinking',
+  );
   assert.equal(events.at(-1)?.type, 'done', 'the subprocess turn reaches a terminal event');
 }
 

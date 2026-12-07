@@ -101,7 +101,7 @@ assert.equal(askPayload.maxAcceptanceIterations, 3);
       sendOptions: {},
       settings: DEFAULT_AGENT_SETTINGS,
       ctx: { commands: draft.commands, getState: draft.getState, getDoc: draft.getDoc, getCreativeMode: () => null, templates: [], audio: [] },
-      options: { enabled: true, codexReasoningOverride },
+      options: { enabled: true, reasoningOverride: codexReasoningOverride },
       choice,
     });
     assert.equal(payload.reasoningEffort, expected, 'Codex requests honor settings and supported chat overrides');

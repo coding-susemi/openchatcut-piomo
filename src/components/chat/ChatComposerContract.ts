@@ -2,7 +2,7 @@ import type { RefObject } from 'react';
 import type { AgentReference } from '../../agent/context';
 import type { AgentContextUsage } from '../../agent/context-compaction';
 import type { AgentSettings } from '../../agent/settings/agentSettings';
-import type { CodexReasoningOverride } from '../../agent/model-selection';
+import type { ReasoningOverride } from '../../agent/model-selection';
 import type { EditorDragPayload } from '../../editor/editorDrag';
 import type { IconName } from '../icons';
 
@@ -17,8 +17,8 @@ export interface ChatComposerProps {
   onEnhance: () => void;
   agentSettings: AgentSettings;
   patchAgent: (patch: Partial<AgentSettings>) => void;
-  codexReasoningOverride?: CodexReasoningOverride;
-  onCodexReasoningOverrideChange: (value: CodexReasoningOverride | undefined) => void;
+  reasoningOverride?: ReasoningOverride;
+  onReasoningOverrideChange: (value: ReasoningOverride | undefined) => void;
   enhancing: boolean;
   running: boolean;
   mode: ChatMode;

@@ -47,11 +47,11 @@ export function ProposalCard({ proposal, onApply, onReject, onPreview, stale, on
           </span>
           <div className="cc-proposal-titles">
             <div className="cc-proposal-title-row">
-              <h3 className="cc-proposal-title">{proposal.title || t('编辑提案')}</h3>
+              <h3 className="cc-proposal-title">{t(proposal.title || '编辑提案')}</h3>
               <span className="cc-proposal-badge">{t('待确认')}</span>
             </div>
             {proposal.summary ? (
-              <p className="cc-proposal-summary">{proposal.summary}</p>
+              <p className="cc-proposal-summary">{t(proposal.summary)}</p>
             ) : null}
           </div>
         </div>

@@ -60,7 +60,7 @@ function ChatHeader({ controller }: { controller: ChatPanelController }) {
     <AgentRunInspector projectId={props.projectId} />
     <button type="button" onClick={() => {
       agent.clearHistory();
-      composer.setCodexReasoningOverride(undefined);
+      composer.setReasoningOverride(undefined);
     }} disabled={agent.running} title={t('清空对话')}
       style={{ background: 'none', border: 'none', color: theme.textDim, cursor: agent.running ? 'default' : 'pointer', opacity: agent.running ? 0.4 : 1, padding: 2, lineHeight: 0 }}>
       <Icon name="trash" size={14} />
@@ -234,8 +234,8 @@ function ComposerInput({ controller }: { controller: ChatPanelController }) {
     mode={composer.mode} onModeChange={composer.setMode}
     autoApply={composer.autoApply} onAutoApplyChange={composer.setAutoApply}
     agentSettings={composer.agentSettings} patchAgent={composer.patchAgent}
-    codexReasoningOverride={composer.codexReasoningOverride}
-    onCodexReasoningOverrideChange={composer.setCodexReasoningOverride}
+    reasoningOverride={composer.reasoningOverride}
+    onReasoningOverrideChange={composer.setReasoningOverride}
     contextUsage={agent.contextUsage}
     selecting={composer.selecting} onToggleSelecting={() => composer.setSelecting((value) => !value)}
     creativeMode={props.creativeMode} onCreativeModeChange={props.onCreativeModeChange}

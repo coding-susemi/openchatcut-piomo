@@ -263,7 +263,7 @@ export function LocalAsrPane({ fields, ctx }: { fields: readonly SettingsField[]
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 600 }}>{m.label}</div>
                 <div style={{ fontSize: 11, color: theme.textDim }}>
-                  {m.language}{m.sizeLabel ? ` · ${m.sizeLabel}` : ''}{modelSizeText(m.bytes)}
+                  {t(m.language)}{m.sizeLabel ? ` · ${t(m.sizeLabel)}` : ''}{modelSizeText(m.bytes)}
                 </div>
               </div>
               <span style={{ fontSize: 11, color: status.color, whiteSpace: 'nowrap' }}>{status.text}</span>

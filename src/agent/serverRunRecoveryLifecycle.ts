@@ -1,5 +1,6 @@
 import { pauseBrowserServerRun, restoreContinuationMessages } from './serverRunPause';
 import { acknowledgeContinuation } from './serverRunContinue';
+import { t } from '../i18n/locale';
 import { useEffect, useRef } from 'react';
 import type { ProjectDoc } from '../editor/types';
 import {
@@ -69,7 +70,7 @@ export async function finishLocalTerminal(context: RecoveryContext, metadata?: A
     if (typeof text !== 'string' || !commit
       || (stored.pendingContinuation && metadata?.recovery?.lastContinuationId !== stored.pendingContinuation.id)) {
       freezeRecoveredRun(context, { blocked: true, metadata: metadata ?? {}, existingOutcomes: [], decisions: [],
-        summary: '任务已结束，完整回复或继续指令的接收凭据尚不可核对。历史与草稿已保留，请重新核对或结束任务。' });
+        summary: t('任务已结束，完整回复或继续指令的接收凭据尚不可核对。历史与草稿已保留，请重新核对或结束任务。') });
       return;
     }
     acknowledgeContinuation(projectId, metadata!);

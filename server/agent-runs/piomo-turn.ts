@@ -1,6 +1,7 @@
 import type { ModelMessage } from 'ai';
 import { runServerPiomoTurn } from '../plugins/piomo-agent';
 import type { PiomoTurnRequest, PiomoTurnStreamEvent } from '../../shared/piomo-agent';
+import { isPiomoReasoningEffort, type PiomoReasoningEffort } from '../../shared/piomo-agent';
 import {
   estimateTextTokens,
   prepareContext,
@@ -43,6 +44,7 @@ export interface ServerPiomoTurnInput {
   readonly signal: AbortSignal;
   readonly activation: ActivationState;
   readonly requestIndex: number;
+  readonly reasoningEffort?: PiomoReasoningEffort | null;
   readonly approvalMode?: 'manual' | 'auto';
 }
 
@@ -253,6 +255,8 @@ export async function executeServerPiomoTurn(
           projectId: input.projectId,
           model: input.model,
           ...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
+          ...(input.reasoningEffort && isPiomoReasoningEffort(input.reasoningEffort)
+            ? { reasoningEffort: input.reasoningEffort } : {}),
           ...(sessionId ? { sessionId } : {}),
         },
         emit,
