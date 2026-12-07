@@ -849,6 +849,13 @@ button, input, select { font: inherit; }
 .cc-modal button { padding:6px 12px; border:0.5px solid var(--cc-border); border-radius:5px; background:var(--cc-hover); color:var(--cc-text); cursor:pointer; }
 .cc-modal button.primary { border-color:var(--cc-accent); background:var(--cc-accent); color:var(--cc-on-accent); }
 .cc-modal button.danger { border-color:var(--cc-danger); background:var(--cc-danger); color:var(--cc-on-accent); }
+.cc-url-import-dialog { width:420px; }
+.cc-url-import-hint { color:var(--cc-text-dim); font-size:11px; line-height:1.45; }
+.cc-url-import-field { display:flex; flex-direction:column; gap:6px; color:var(--cc-text-dim); font-size:11px; }
+.cc-url-import-range { display:grid !important; grid-template-columns:1fr 1fr; gap:10px; justify-content:normal !important; }
+.cc-url-import-actions { align-items:center; }
+.cc-url-import-actions .cc-url-import-engine { margin-right:auto; }
+.cc-url-import-dialog .cc-media-error { margin:0; }
 
 /* Instant tooltip (toolbar): The native title has ~1s browser inherent delay, and it appears immediately when hovering here.
    The data-tip carries the copy and pops it downwards (the toolbar is at the top of the timeline panel); use -r to right-align the text near the right edge to prevent overflow.

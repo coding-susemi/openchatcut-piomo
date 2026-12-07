@@ -4,6 +4,7 @@ import type { MediaAsset } from '../../editor/types';
 import { safeSourceFilename } from '../../media/sourceFilename';
 import { fallbackDuration, isHttpUrl, nameFromUrl, probeUrl, sniffKind, type PoolKind } from './stock-url-utils';
 import type { ProbeResult } from '../../../shared/media-probe';
+import { isVideoPageHost, normalizeRange, type YtDlpRange } from '../../../shared/yt-dlp';
 
 // Stock and URL ingest tools:
 // - download_media — url | url[] → local uploads + media pool
@@ -27,7 +28,7 @@ const newId = (): string =>
 
 /** Map input type strings onto MediaAsset.kind (gif/svg → image). */
 function mapTypeToKind(type: string | undefined, url: string): PoolKind | null {
-  if (!type) return sniffKind(url);
+  if (!type) return isVideoPageHost(url) ? 'video' : sniffKind(url);
   switch (type) {
     case 'video':
     case 'audio':
@@ -62,6 +63,7 @@ interface ImportUrlResponse {
   filename?: string;
   error?: string;
   code?: string;
+  range?: { startSeconds: number; endSeconds: number };
   /** Measured by the server's ffprobe at import time; absent for files ffprobe does not judge (svg, …). */
   probe?: ProbeResult;
 }
@@ -82,23 +84,29 @@ type Materialized = {
  * still play it. An unreachable host or an origin that answered 4xx/5xx is a failure:
  * the preview could not load it either, and export would fail on a missing source.
  */
-async function materializeUrl(url: string): Promise<Materialized> {
+async function materializeUrl(url: string, range?: YtDlpRange | null): Promise<Materialized> {
   try {
     const res = await fetch('/api/import-url', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({
+        url,
+        ...(range ? { startTime: range.startSeconds, endTime: range.endSeconds } : {}),
+      }),
     });
     const body = (await res.json().catch(() => ({}))) as ImportUrlResponse;
     if (body.ok && typeof body.path === 'string' && body.path.startsWith('/media/')) {
       return { src: body.path, filename: body.filename, local: true, probe: body.probe };
     }
     const err = body.error ?? `import-url status ${res.status}`;
-    if (body.code === 'upstream_unreachable' || body.code === 'not_media') {
+    if (body.code === 'upstream_unreachable' || body.code === 'not_media' || body.code === 'ytdlp_failed') {
       return { src: url, local: false, note: err, failed: true };
     }
     if (body.code === 'upstream_http') {
       return { src: url, local: false, note: `该地址不可下载（${err}），请换一个可直接访问的素材地址`, failed: true };
+    }
+    if (!res.ok && res.status === 400) {
+      return { src: url, local: false, note: err, failed: true };
     }
     return { src: url, local: false, note: `remote src (import-url: ${err})` };
   } catch (e) {
@@ -150,6 +158,7 @@ async function registerMediaUrl(
     height?: number;
     properties?: unknown;
     forceRemote?: boolean;
+    range?: YtDlpRange | null;
   },
   ctx: AgentContext,
 ): Promise<BatchRow> {
@@ -176,7 +185,7 @@ async function registerMediaUrl(
   let probe: ProbeResult | undefined;
 
   if (kind !== 'motion-graphic' && !opts.forceRemote) {
-    const mat = await materializeUrl(url);
+    const mat = await materializeUrl(url, opts.range);
     if (mat.failed) return { success: false, error: mat.note ?? `无法连接到 ${url}`, url };
     src = mat.src;
     local = mat.local;
@@ -252,11 +261,15 @@ async function registerMediaUrl(
 async function execDownloadMedia(args: Args, ctx: AgentContext): Promise<unknown> {
   const urls = normalizeUrlList(args.url);
   if (!urls.length) return { error: 'url is required (string or array)' };
+  const rangeResult = normalizeRange(args.startTime, args.endTime);
+  if (rangeResult.error) return { error: rangeResult.error };
 
   const batchName = urls.length === 1 && typeof args.name === 'string' ? args.name : undefined;
   const type = typeof args.type === 'string' ? args.type : undefined;
 
-  return batchEnvelope(await serialBatch(urls, (url) => registerMediaUrl(url, { name: batchName, type }, ctx)));
+  return batchEnvelope(await serialBatch(urls, (url) => registerMediaUrl(url, {
+    name: batchName, type, range: rangeResult.range,
+  }, ctx)));
 }
 
 async function execPushAsset(args: Args, ctx: AgentContext): Promise<unknown> {

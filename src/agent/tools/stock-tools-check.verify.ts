@@ -116,6 +116,53 @@ assert.deepStrictEqual(dlNamed.results.map((r) => r.name), ['first.mp4', 'second
   const urlProp = (dlSchema.input_schema as { properties: Record<string, { anyOf?: unknown[] }> }).properties.url;
   assert.ok(Array.isArray(urlProp.anyOf) && urlProp.anyOf.length === 2, 'url schema is anyOf [string, string[]]');
   assert.deepStrictEqual((dlSchema.input_schema as { required?: string[] }).required, ['url']);
+  const properties = (dlSchema.input_schema as { properties: Record<string, unknown> }).properties;
+  assert.ok(properties.startTime, 'download_media exposes startTime for highlight sections');
+  assert.ok(properties.endTime, 'download_media exposes endTime for highlight sections');
+}
+
+// download_media — a YouTube watch page is a video even though its URL has no extension.
+const youtube = await execStockTool(
+  'download_media',
+  { url: 'https://www.youtube.com/watch?v=abc123' },
+  ctx,
+) as { succeeded: number; failed: number; results: Array<{ success: boolean; type?: string }> };
+assert.strictEqual(youtube.succeeded, 1);
+assert.strictEqual(youtube.failed, 0);
+assert.strictEqual(youtube.results[0]!.type, 'video');
+
+// download_media — invalid ranges are rejected before the import request starts.
+const badRange = await execStockTool(
+  'download_media',
+  { url: 'https://www.youtube.com/watch?v=abc123', startTime: '14:00' },
+  ctx,
+) as { error?: string };
+assert.ok(badRange.error?.includes('startTime'));
+
+// download_media — normalized seconds reach /api/import-url, and the fallback asset still registers.
+{
+  let capturedBody: Record<string, unknown> | null = null;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    return new Response(JSON.stringify({ ok: false, error: 'offline' }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+  const ranged = await execStockTool(
+    'download_media',
+    {
+      url: 'https://www.youtube.com/watch?v=abc123',
+      startTime: '12:30',
+      endTime: '14:00',
+    },
+    ctx,
+  ) as { succeeded: number; results: Array<{ success: boolean; type?: string }> };
+  globalThis.fetch = originalFetch;
+  assert.strictEqual(ranged.succeeded, 1);
+  assert.strictEqual(ranged.results[0]!.type, 'video');
+  assert.strictEqual(capturedBody!.startTime, 750);
+  assert.strictEqual(capturedBody!.endTime, 840);
 }
 
 // push_asset — same unbounded batch behaviour

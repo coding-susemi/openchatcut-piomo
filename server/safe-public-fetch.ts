@@ -398,6 +398,21 @@ function requestFor(url: URL, target: PublicAddress, init: SafePublicFetchInit):
   };
 }
 
+/** Validate the shape and every resolved address before a child process fetches the URL itself. */
+export async function assertPublicHttpUrl(
+  input: string | URL,
+  resolver: PublicUrlResolver = defaultResolver,
+): Promise<URL> {
+  let url: URL;
+  try {
+    url = input instanceof URL ? new URL(input.href) : new URL(input);
+  } catch {
+    throw new UnsafePublicUrlError('url is invalid');
+  }
+  await resolvePublicTarget(url, resolver, undefined);
+  return url;
+}
+
 /** Fetch a public URL without allowing redirects or DNS rebinding to escape the validated address. */
 export async function safePublicFetch(input: string | URL, init: SafePublicFetchInit = {}): Promise<Response> {
   const resolver = init.resolver ?? defaultResolver;

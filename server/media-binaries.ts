@@ -157,6 +157,38 @@ export function whisperCliBin(): string {
 }
 
 /**
+ * Official standalone yt-dlp used by URL imports. Dev and packaged builds
+ * resolve from public/yt-dlp/<platform>/ (provisioned by
+ * scripts/sync-yt-dlp.mjs and shipped through extraResources); explicit
+ * overrides win for locally supplied builds.
+ */
+export function ytDlpBin(options: BinaryResolutionOptions = {}): string {
+  const appOverride = resolveBinaryOverride(
+    process.env.OPENCHATCUT_YTDLP, 'OPENCHATCUT_YTDLP', 'OPENCHATCUT_YTDLP', 'yt-dlp', options,
+  );
+  if (appOverride) return appOverride;
+  const genericOverride = resolveBinaryOverride(
+    process.env.YTDLP_PATH, 'YTDLP_PATH', 'OPENCHATCUT_YTDLP', 'yt-dlp', options,
+  );
+  if (genericOverride) {
+    noteGenericOverride('YTDLP_PATH', 'OPENCHATCUT_YTDLP', genericOverride);
+    return genericOverride;
+  }
+  const platformKey = `${options.platform ?? process.platform}-${process.arch}`;
+  const suffix = (options.platform ?? process.platform) === 'win32' ? '.exe' : '';
+  const relative = join('yt-dlp', platformKey, `yt-dlp${suffix}`);
+  const candidates = [
+    join(import.meta.dirname, '..', 'public', relative),
+    join(resourcesPath, 'dist', relative),
+    join(resourcesPath, relative),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return join(candidates[0]!);
+}
+
+/**
  * Silero VAD in the GGML format whisper.cpp loads (`--vad -vm`). It ships in
  * public/models/silero-vad/ beside the browser ONNX export — the same
  * `ggml-silero-v6.2.0.bin` whisper.cpp v1.9.2 converts and tests with (MIT) —

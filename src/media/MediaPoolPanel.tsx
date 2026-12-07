@@ -9,6 +9,7 @@ import { MediaPoolToolbar, type MediaToolbarMenu } from './MediaPoolToolbar';
 import type { SemanticMatch } from './semantic-search/types';
 import { filterMediaAssets, type MediaSortKey, type MediaTypeFilter } from './mediaPoolFilter';
 import { MobileUploadDialog } from './MobileUploadDialog';
+import { UrlImportDialog } from './UrlImportDialog';
 import type { MobileUploadRecord } from './mobileUploadApi';
 import { MissingMediaBanner, MusicModelsNotice, RelinkAllDialog } from './MediaPoolOverlays';
 import {
@@ -104,6 +105,7 @@ export function MediaPoolPanel({
   const [semanticResults, setSemanticResults] = useState<SemanticMatch[] | null>(null);
   const [semanticOpenRequest, setSemanticOpenRequest] = useState(0);
   const [mobileUploadOpen, setMobileUploadOpen] = useState(false);
+  const [urlImportOpen, setUrlImportOpen] = useState(false);
   const { transcriptEntries, viewerAsset, openTranscriptViewer, closeTranscriptViewer, stepViewer } = useTranscriptViewer(assets);
   const relink = useMediaPoolRelink({
     assets,
@@ -361,6 +363,7 @@ export function MediaPoolPanel({
         onWatchFolder={canWatchDirectory ? () => void startWatch() : undefined} onStopWatch={() => void stopWatch()}
         watchingFolder={activeWatch?.directoryName ?? null} watchBusy={watchBusy}
         onMobileUpload={(restoreFocus) => { modalFocus.remember(restoreFocus); setMobileUploadOpen(true); }}
+        onUrlImport={(restoreFocus) => { modalFocus.remember(restoreFocus); setUrlImportOpen(true); }}
         onAddSolid={() => onAddSolid?.()}
         onCreateFolder={createFolder}
         onViewChange={() => setView(toggleMediaView)}
@@ -483,6 +486,14 @@ export function MediaPoolPanel({
         onRelink={startRelink}
       />
       {mobileUploadOpen && <MobileUploadDialog onClose={() => { setMobileUploadOpen(false); modalFocus.restore(); }} onImport={onImportMobile} />}
+      {urlImportOpen && <UrlImportDialog
+        fps={fps}
+        onClose={() => { setUrlImportOpen(false); modalFocus.restore(); }}
+        onImported={(asset) => {
+          onAddAsset(asset);
+          if (currentFolderId) onMoveAssets([asset.id], currentFolderId);
+        }}
+      />}
     </div>
   );
 }

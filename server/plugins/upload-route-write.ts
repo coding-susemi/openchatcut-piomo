@@ -9,8 +9,11 @@ import {
   deleteUploadObject, UploadTooLargeError,
 } from '../r2.ts';
 import { enqueueUploadMutation, uploadDir } from '../media-dir.ts';
-import { safePublicFetch, UnsafePublicUrlError } from '../safe-public-fetch.ts';
+import { assertPublicHttpUrl, safePublicFetch, UnsafePublicUrlError } from '../safe-public-fetch.ts';
+import { normalizeRange } from '../../shared/yt-dlp.ts';
 import { ImportUnreachableError, unreachableImportError } from './import-url-errors.ts';
+import { shouldUseYtDlp, YtDlpImportError } from './yt-dlp-import.ts';
+import { importThroughYtDlp } from './import-yt-dlp-save.ts';
 import { probeImportedFile } from './import-probe.ts';
 import { streamUploadToFile } from './upload-stream.ts';
 import { sha256File } from '../../shared/node-content-hash.ts';
@@ -315,6 +318,13 @@ interface RemoteImport {
   contentType: string | null;
 }
 
+class HtmlPageInsteadOfMediaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HtmlPageInsteadOfMediaError';
+  }
+}
+
 async function fetchRemoteImport(
   body: { url?: string; name?: string },
   maxBytes: number,
@@ -348,8 +358,7 @@ async function fetchRemoteImport(
   const contentType = response.headers.get('content-type');
   if (contentType?.split(';', 1)[0]?.trim().toLowerCase() === 'text/html') {
     await response.body?.cancel().catch(() => undefined);
-    sendError(res, 400, 'upstream returned HTML instead of media');
-    return null;
+    throw new HtmlPageInsteadOfMediaError('upstream returned HTML instead of media');
   }
   const declared = Number(response.headers.get('content-length') ?? '');
   if (Number.isFinite(declared) && declared > maxBytes) {
@@ -398,8 +407,33 @@ async function handleImportUrl(req: IncomingMessage, res: ServerResponse, logger
   if (req.method !== 'POST') { sendError(res, 405, 'method not allowed — use POST'); return; }
   const maxBytes = maxUploadBytes();
   try {
-    const body = JSON.parse((await readBody(req)).toString('utf8') || '{}') as { url?: string; name?: string };
-    const imported = await fetchRemoteImport(body, maxBytes, res);
+    const body = JSON.parse((await readBody(req)).toString('utf8') || '{}') as {
+      url?: string; name?: string; startTime?: string; endTime?: string;
+    };
+    const remote = String(body.url ?? '').trim();
+    if (!remote) { sendError(res, 400, 'url must be a public http(s) URI'); return; }
+    const rangeResult = normalizeRange(body.startTime, body.endTime);
+    if (rangeResult.error) { sendError(res, 400, rangeResult.error); return; }
+    let publicUrl: URL;
+    try {
+      publicUrl = await assertPublicHttpUrl(remote);
+    } catch (error) {
+      if (error instanceof UnsafePublicUrlError) { sendError(res, 400, error.message); return; }
+      throw unreachableImportError(error, remote) ?? error;
+    }
+    const range = rangeResult.range ?? null;
+    if (shouldUseYtDlp(publicUrl.href, range)) {
+      await importThroughYtDlp(publicUrl.href, range, body.name, maxBytes, res, logger);
+      return;
+    }
+    let imported: RemoteImport | null;
+    try {
+      imported = await fetchRemoteImport(body, maxBytes, res);
+    } catch (error) {
+      if (!(error instanceof HtmlPageInsteadOfMediaError)) throw error;
+      await importThroughYtDlp(publicUrl.href, null, body.name, maxBytes, res, logger);
+      return;
+    }
     if (!imported) return;
     const saved = await saveRemoteImport(imported, maxBytes, logger, res);
     if (!saved) return;
@@ -414,10 +448,11 @@ async function handleImportUrl(req: IncomingMessage, res: ServerResponse, logger
     const message = error instanceof Error ? error.message : String(error);
     logger.error(`[import-url] ${message}`);
     if (!res.headersSent) {
-      if (error instanceof UploadTooLargeError) sendError(res, 413, message);
+      if (error instanceof UnsafePublicUrlError) sendError(res, 400, message);
+      else if (error instanceof UploadTooLargeError) sendError(res, 413, message);
       else sendJson(res, 200, {
         ok: false, error: message,
-        ...(error instanceof ImportUnreachableError ? { code: error.code } : {}),
+        ...(error instanceof ImportUnreachableError || error instanceof YtDlpImportError ? { code: error.code } : {}),
       });
     } else res.end();
   }

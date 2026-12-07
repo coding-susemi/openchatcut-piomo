@@ -19,6 +19,7 @@ import {
 } from './upload-route-http.ts';
 import { diskUpload } from './upload-route-storage.ts';
 import { handleImportUrl, handleUpload } from './upload-route-write.ts';
+import { updateYtDlp, ytDlpBinaryInfo } from './yt-dlp-binary.ts';
 
 export { directR2UploadAllowed, maxUploadBytes } from './upload-route-http.ts';
 
@@ -262,6 +263,24 @@ function requireEditorRead(req: IncomingMessage, res: ServerResponse): boolean {
   return false;
 }
 
+async function handleYtDlpInfo(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'GET') { sendError(res, 405, 'method not allowed — use GET'); return; }
+  try {
+    sendJson(res, 200, { ok: true, ...await ytDlpBinaryInfo() });
+  } catch (error) {
+    sendError(res, 500, error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function handleYtDlpUpdate(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== 'POST') { sendError(res, 405, 'method not allowed — use POST'); return; }
+  try {
+    sendJson(res, 200, await updateYtDlp());
+  } catch (error) {
+    sendError(res, 500, error instanceof Error ? error.message : String(error));
+  }
+}
+
 export function registerUploadRoutes(
   server: ViteDevServer,
   dependencies: UploadRouteDependencies = defaultUploadRouteDependencies,
@@ -287,5 +306,11 @@ export function registerUploadRoutes(
   server.middlewares.use('/upload', (req, res) => { void handleUpload(req, res, logger); });
   server.middlewares.use('/api/import-url', (req, res) => {
     if (requireEditorMutation(req, res)) void handleImportUrl(req, res, logger);
+  });
+  server.middlewares.use('/api/ytdlp/info', (req, res) => {
+    if (requireEditorRead(req, res)) void handleYtDlpInfo(req, res);
+  });
+  server.middlewares.use('/api/ytdlp/update', (req, res) => {
+    if (requireEditorMutation(req, res)) void handleYtDlpUpdate(req, res);
   });
 }

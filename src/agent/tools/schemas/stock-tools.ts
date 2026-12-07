@@ -11,7 +11,8 @@ export const STOCK_TOOL_SCHEMAS: AgentToolSchema[] = [
     description: [
       'Download a media file from a public URL into the project media pool.',
       'Accepts a single url or array of urls. Type inferred from extension / Content-Type; pass type to override.',
-      'Local-dev: server fetches bytes into /media/uploads (S3 stand-in). Returns { failed, succeeded, results } like push_asset.',
+      'YouTube, Vimeo and other watch pages are fetched through the bundled yt-dlp engine; direct media URLs use the plain download path.',
+      'Pass startTime + endTime (12:30, 1:02:03, or seconds) to download only a highlight section; both are required together and apply to every URL in the batch.',
       'Serial: URLs download one at a time and each gets its own row. An unreachable host is a failed row, never a remote fallback.',
       'Each successful row carries probe (duration, dimensions, fps, audio/video tracks, codecs, qualityRisks) measured by the local ffprobe at import time — do not call probe_media for a file you just downloaded. Bytes that are not readable media fail as not_media and never enter the pool.',
     ].join(' '),
@@ -34,6 +35,14 @@ export const STOCK_TOOL_SCHEMAS: AgentToolSchema[] = [
           type: 'string',
           enum: [...MEDIA_TYPE_ENUM],
           description: 'Asset type override; auto-detected from Content-Type / URL extension when omitted.',
+        },
+        startTime: {
+          type: 'string',
+          description: 'Optional highlight section start (12:30, 1:02:03, or seconds). Requires endTime.',
+        },
+        endTime: {
+          type: 'string',
+          description: 'Optional highlight section end (14:00, 1:04:05.5, or seconds). Requires startTime.',
         },
         projectId: {
           type: 'string',
