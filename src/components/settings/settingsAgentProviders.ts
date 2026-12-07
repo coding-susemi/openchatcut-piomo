@@ -91,6 +91,26 @@ const COPILOT_PAGE: SettingsVendorPage = {
   ],
 };
 
+const PIOMO_PAGE: SettingsVendorPage = {
+  key: 'llm/piomo',
+  vendor: 'piomo',
+  title: 'PIOMO · 内置聊天',
+  connection: 'piomo',
+  note: '在内置聊天中直接运行本机 PIOMO（omo / senpi CLI），通过本轮私有的 MCP 连接驱动时间线、剪辑与字幕工具；无需手动配置外部 MCP 客户端。请先在终端完成 PIOMO 登录并确认 CLI 可用。',
+  fields: [
+    {
+      name: 'PIOMO_MODEL', label: 'PIOMO 模型', kind: 'text',
+      defaultLabel: 'PIOMO 默认模型', discoverableModel: true,
+      note: '从 PIOMO 模型列表中选择，或手动填写 provider/model（例如 opencode/deepseek-v4-flash）。留空使用 CLI 的默认模型。',
+    },
+    {
+      name: 'PIOMO_CLI_PATH', label: 'PIOMO CLI 路径', kind: 'text',
+      defaultLabel: '自动检测（omo / senpi）',
+      note: '可选。填写 omo.cmd / senpi 的完整路径；留空时从 PATH 与常见安装位置自动检测。',
+    },
+  ],
+};
+
 const CLAUDE_CODE_PAGE: SettingsVendorPage = {
   key: 'llm/claude-code',
   vendor: 'anthropic',
@@ -126,7 +146,7 @@ const AGENT_VENDOR_PAGES: readonly SettingsVendorPage[] = LLM_PROVIDER_PRESETS.f
   if (preset.id === 'xai-oauth') return [XAI_OAUTH_PAGE];
   if (preset.id === 'ofox') return [];
   const page = llmPage(preset);
-  if (preset.id === 'anthropic') return [page, CLAUDE_CODE_PAGE];
+  if (preset.id === 'anthropic') return [page, CLAUDE_CODE_PAGE, PIOMO_PAGE];
   if (preset.id !== 'openai') return [page];
   return OFOX_PRESET
     ? [page, CODEX_PAGE, llmPage(OFOX_PRESET), COPILOT_PAGE]

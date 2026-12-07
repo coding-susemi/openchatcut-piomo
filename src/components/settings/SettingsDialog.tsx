@@ -15,13 +15,11 @@ import { isTranscriptionProviderId } from '../../transcript/types';
 import { isAsrModelTier } from '../../../shared/asr-models';
 import { setAutoTranscribeIngest } from '../../transcript/provider';
 import { FieldRow, ON, VendorPane, WARN, type FieldCtx } from './settingsVendorPane';
-import { useCodexSettings } from './useCodexSettings';
-import { useClaudeCodeSettings } from './useClaudeCodeSettings';
+import { useSettingsFieldContext } from './useSettingsFieldContext';
 import type { CodexAgentStatus } from '../../../shared/codex-agent';
 import type { CopilotAgentStatus } from '../../../shared/copilot-agent';
 import type { ClaudeCodeAgentStatus } from '../../../shared/claude-code-agent';
-import { useCopilotSettings } from './useCopilotSettings';
-import { stageFieldValue } from './codexReasoning';
+import type { PiomoAgentStatus } from '../../../shared/piomo-agent';
 import { SettingsVersionControl } from './SettingsVersionControl';
 import {
   CURRENT_APP_VERSION,
@@ -36,8 +34,8 @@ import {
 } from '../../ui/upstreamUpdateAction';
 import {
   SETTINGS_CATEGORIES, buildPatch, categoryGroupStats, findGroup, groupConfigured,
-  modelValue, omitKey, savedMessage, vendorConfigured,
-  type KeyStatusResponse, type SettingsCategory, type SettingsField, type SettingsGroup,
+  savedMessage, vendorConfigured,
+  type KeyStatusResponse, type SettingsCategory, type SettingsGroup,
   type SettingsVendorPage, type StagedValues as Values,
 } from './settingsSchema';
 import {
@@ -229,51 +227,6 @@ function applySavedToAgent(next: KeyStatusResponse): void {
 }
 
 
-function useFieldContext(
-  status: KeyStatusResponse | null,
-  values: Values,
-  setValues: React.Dispatch<React.SetStateAction<Values>>,
-  reveal: boolean,
-  refreshStatus: () => Promise<void>,
-  copilotEnabled: boolean,
-  openPage: (route: string) => void,
-): FieldCtx {
-  const [modelOptions, setModelOptions] = useState<Record<string, readonly string[]>>({});
-  const [autoClearedEffort, setAutoClearedEffort] = useState<string | null>(null);
-  const codex = useCodexSettings(
-    modelValue(status, 'CODEX_MODEL'),
-    modelValue(status, 'CODEX_REASONING_EFFORT'),
-  );
-  const copilot = useCopilotSettings(copilotEnabled);
-  const claudeCode = useClaudeCodeSettings(modelValue(status, 'CLAUDE_CODE_MODEL'));
-  const onStage = (field: SettingsField, raw: string): void => {
-    const staged = stageFieldValue(values, field, raw, status, codex.models, autoClearedEffort);
-    setValues(staged.values);
-    setAutoClearedEffort(staged.autoClearedEffort);
-  };
-  useEffect(() => {
-    if (!('CODEX_MODEL' in values) && !('CODEX_REASONING_EFFORT' in values)) {
-      setAutoClearedEffort(null);
-    }
-  }, [values]);
-  const onToggleClear = (field: SettingsField): void => {
-    if (field.name === 'CODEX_MODEL' || field.name === 'CLAUDE_CODE_MODEL') {
-      onStage(field, values[field.name] === '' ? modelValue(status, field.name) : '');
-      return;
-    }
-    setValues((previous) => previous[field.name] === ''
-      ? omitKey(previous, field.name)
-      : { ...previous, [field.name]: '' });
-  };
-  return {
-    status, values, reveal, onStage, onToggleClear, modelOptions, codex, copilot, claudeCode,
-    refreshStatus, openPage,
-    onModelsDiscovered: (name, models) => {
-      setModelOptions((previous) => ({ ...previous, [name]: [...new Set(models)] }));
-    },
-  };
-}
-
 export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void; initialVendor?: string }) {
   const t = useT();
   const updateState = useSyncExternalStore(
@@ -295,7 +248,7 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
       // Keep the stale snapshot; the next save or dialog open refreshes it.
     }
   };
-  const ctx = useFieldContext(status, values, setValues, reveal, refreshStatus,
+  const ctx = useSettingsFieldContext(status, values, setValues, reveal, refreshStatus,
     page.connection === 'copilot', openPage);
   useEffect(() => {
     if (!status?.models) return;
@@ -320,6 +273,7 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
   const codexStatus = ctx.codex.status;
   const copilotStatus = ctx.copilot.status;
   const claudeCodeStatus = ctx.claudeCode.status;
+  const piomoStatus = ctx.piomo.status;
 
   const shownError = error ?? loadError;
   const message = shownError ? { text: shownError, color: WARN }
@@ -346,7 +300,7 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
         </header>
         <div style={bodyRow}>
           <CapabilityTree status={status} codexStatus={codexStatus} copilotStatus={copilotStatus}
-            claudeCodeStatus={claudeCodeStatus}
+            claudeCodeStatus={claudeCodeStatus} piomoStatus={piomoStatus}
             activeGroup={group.key} onSelect={selectGroup} />
           <VendorList group={group} activeVendor={page.key} onSelectVendor={selectVendor} ctx={ctx} />
           <VendorPane page={page} hint={group.hint} ctx={ctx} />
@@ -361,11 +315,12 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
 // ── Left column (categories can be folded → capabilities can be selected) ──────────────────────────────────────
 
 function CapabilityTree({
-  status, codexStatus, copilotStatus, claudeCodeStatus, activeGroup, onSelect,
+  status, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, activeGroup, onSelect,
 }: {
   status: KeyStatusResponse | null; codexStatus: CodexAgentStatus | null;
   copilotStatus: CopilotAgentStatus | null;
   claudeCodeStatus: ClaudeCodeAgentStatus | null;
+  piomoStatus: PiomoAgentStatus | null;
   activeGroup: string; onSelect: (key: string) => void;
 }) {
   const t = useT();
@@ -381,7 +336,7 @@ function CapabilityTree({
       <div style={treeScroll}>
         {SETTINGS_CATEGORIES.map((cat) => (
           <TreeCategory key={cat.key} category={cat} status={status} codexStatus={codexStatus}
-            copilotStatus={copilotStatus} claudeCodeStatus={claudeCodeStatus}
+            copilotStatus={copilotStatus} claudeCodeStatus={claudeCodeStatus} piomoStatus={piomoStatus}
             open={!collapsed.has(cat.key)} activeGroup={activeGroup}
             onToggle={() => toggle(cat.key)} onSelect={onSelect} />
         ))}
@@ -397,14 +352,18 @@ interface TreeCategoryProps {
   category: SettingsCategory; status: KeyStatusResponse | null; codexStatus: CodexAgentStatus | null;
   copilotStatus: CopilotAgentStatus | null;
   claudeCodeStatus: ClaudeCodeAgentStatus | null;
+  piomoStatus: PiomoAgentStatus | null;
   open: boolean; activeGroup: string; onToggle: () => void; onSelect: (key: string) => void;
 }
 
 function TreeCategory({
-  category, status, codexStatus, copilotStatus, claudeCodeStatus, open, activeGroup, onToggle, onSelect,
+  category, status, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, open, activeGroup,
+  onToggle, onSelect,
 }: TreeCategoryProps) {
   const t = useT();
-  const { done, total } = categoryGroupStats(status, category, codexStatus, copilotStatus, claudeCodeStatus);
+  const { done, total } = categoryGroupStats(
+    status, category, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus,
+  );
   return (
     <div>
       <button type="button" onClick={onToggle} title={open ? t('收起') : t('展开')} style={catRow}>
@@ -419,7 +378,7 @@ function TreeCategory({
       </button>
       {open && category.groups.map((g) => (
         <GroupRow key={g.key} title={g.title}
-          on={groupConfigured(status, g, codexStatus, copilotStatus, claudeCodeStatus)}
+          on={groupConfigured(status, g, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus)}
           active={g.key === activeGroup} onSelect={() => onSelect(g.key)} />
       ))}
     </div>
@@ -450,7 +409,7 @@ function VendorList({ group, activeVendor, onSelectVendor, ctx }: {
       {group.route && <div style={routeBox}><FieldRow field={group.route} ctx={ctx} /></div>}
       {group.vendors.map((p) => (
         <VendorRow key={p.key} page={p}
-          on={vendorConfigured(ctx.status, p, ctx.codex.status, ctx.copilot.status, ctx.claudeCode.status)}
+          on={vendorConfigured(ctx.status, p, ctx.codex.status, ctx.copilot.status, ctx.claudeCode.status, ctx.piomo.status)}
           active={p.key === activeVendor} onSelect={() => onSelectVendor(p.key)} />
       ))}
     </div>

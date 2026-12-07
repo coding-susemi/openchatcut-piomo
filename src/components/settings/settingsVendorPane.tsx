@@ -8,6 +8,7 @@ import { CodexAccountCard } from './CodexAccountCard';
 import type { CodexAgentModel } from '../../../shared/codex-agent';
 import { copilotReasoningOptions } from './copilotReasoning';
 import { ClaudeCodeVendorPane } from './ClaudeCodeVendorPane';
+import { PiomoVendorPane } from './PiomoVendorPane';
 import { FalModelNote } from './FalModelNote';
 import { shouldRenderModelPicker } from './codexReasoning';
 import { llmProviderConfigNames, normalizeLlmProvider } from '../../../shared/llm-providers';
@@ -70,10 +71,16 @@ export function VendorPane({ page, hint, ctx }: {
       {page.fields.map((field) => <FieldRow key={field.name} field={field} ctx={ctx} />)}
     </ClaudeCodeVendorPane>
   );
+  if (page.connection === 'piomo') return (
+    <PiomoVendorPane page={page} hint={hint} ctx={ctx} rawOverrides={capabilityOverridesValue(ctx)}
+      onOverridesChange={(value) => ctx.onStage(CAPABILITY_OVERRIDE_FIELD, value)}>
+      {page.fields.map((field) => <FieldRow key={field.name} field={field} ctx={ctx} />)}
+    </PiomoVendorPane>
+  );
   if (page.connection === 'xai-oauth') return <XaiOauthVendorPane page={page} hint={hint} ctx={ctx} />;
   if (page.key === 'llm/vision') return <VisionModelPane />;
   if (page.kind === 'local-models') return <LocalModelsPane page={page} fields={page.fields} ctx={ctx} />;
-  const on = vendorConfigured(ctx.status, page, ctx.codex.status, ctx.copilot.status, ctx.claudeCode.status);
+  const on = vendorConfigured(ctx.status, page, ctx.codex.status, ctx.copilot.status, ctx.claudeCode.status, ctx.piomo.status);
   return (
     <div style={pane}>
       <div>
@@ -293,7 +300,9 @@ export function FieldRow({ field, ctx }: { field: SettingsField; ctx: FieldCtx }
       ? ctx.copilot.models.filter((model) => model.supportsTools).map((model) => model.id)
       : field.name === 'CLAUDE_CODE_MODEL'
         ? ctx.claudeCode.models.map((model) => model.id)
-        : field.discoverableModel ? ctx.modelOptions[field.name] ?? [] : [];
+        : field.name === 'PIOMO_MODEL'
+          ? ctx.piomo.models.map((model) => model.id)
+          : field.discoverableModel ? ctx.modelOptions[field.name] ?? [] : [];
   // Pickers offer only models that still work; a saved value survives filtering
   // and is warned about below instead of being silently dropped.
   const models = filterSelectableModels(discovered, { keep: shown });
@@ -324,7 +333,8 @@ export function FieldRow({ field, ctx }: { field: SettingsField; ctx: FieldCtx }
           ? <ModelInput field={field} shown={shown} models={models} reveal={reveal}
               loading={(field.name === 'CODEX_MODEL' && ctx.codex.modelBusy)
                 || (field.name === 'COPILOT_MODEL' && ctx.copilot.modelBusy)
-                || (field.name === 'CLAUDE_CODE_MODEL' && ctx.claudeCode.modelBusy)}
+                || (field.name === 'CLAUDE_CODE_MODEL' && ctx.claudeCode.modelBusy)
+                || (field.name === 'PIOMO_MODEL' && ctx.piomo.modelBusy)}
               configured={configured} stagedClear={stagedClear} onStage={onStage} />
           : field.kind === 'select'
           ? <SelectInput field={field} status={status} shown={shown} options={options} onStage={onStage} />

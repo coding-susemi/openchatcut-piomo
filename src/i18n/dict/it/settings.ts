@@ -2,7 +2,6 @@ import { itSettingsStorage } from './settingsStorage';
 
 const overrides: Record<string, string> = {
   '选择 Fal.ai 作为默认厂商，然后选择模型。聊天中指定的模型优先于此默认值。': 'Seleziona Fal.ai come fornitore predefinito, quindi scegli un modello. Un modello richiesto esplicitamente in chat ha la precedenza su questa impostazione.',
-
   '当前版本号：{version}': 'Versione corrente: {version}',
   '检查更新': 'Controlla aggiornamenti',
   '检查中…': 'Controllo...',
@@ -479,6 +478,21 @@ const overrides: Record<string, string> = {
   '未配置时素材只存本机。配置后：每次上传同步写入 R2（桶保持私有，读取经本地服务回源，src 路径不变）；本机缺文件时自动从云端取回。改动即时生效。R2 控制台建桶 → R2 API Token（Object Read & Write）即可拿到下面四个值。': 'Senza configurazione i media restano solo sul computer. Dopo la configurazione ogni caricamento viene scritto anche su R2; il bucket resta privato, la lettura passa dal servizio locale e il percorso src non cambia. Se manca un file locale, viene recuperato automaticamente dal cloud. Le modifiche hanno effetto immediato. Crea un bucket nella console R2 e un token API R2 con Object Read & Write per ottenere i quattro valori seguenti.',
   '该模型已于 {date} 停用': 'Questo modello è stato disattivato il {date}',
   '该模型将于 {date} 停用': 'Questo modello verrà disattivato il {date}',
+  'PIOMO · 内置聊天': 'PIOMO · Chat integrata',
+  '在内置聊天中直接运行本机 PIOMO（omo / senpi CLI），通过本轮私有的 MCP 连接驱动时间线、剪辑与字幕工具；无需手动配置外部 MCP 客户端。请先在终端完成 PIOMO 登录并确认 CLI 可用。': 'Esegui PIOMO locale (CLI omo / senpi) direttamente dalla chat integrata. Una connessione MCP privata per ogni turno pilota la timeline, i clip e i sottotitoli, senza configurare manualmente un client MCP esterno. Accedi prima a PIOMO nel terminale e verifica che la CLI funzioni.',
+  'PIOMO 模型': 'Modello PIOMO',
+  'PIOMO 默认模型': 'Modello PIOMO predefinito',
+  '从 PIOMO 模型列表中选择，或手动填写 provider/model（例如 opencode/deepseek-v4-flash）。留空使用 CLI 的默认模型。': 'Scegli un modello dall’elenco PIOMO o inserisci provider/model manualmente (per esempio opencode/deepseek-v4-flash). Lascia vuoto per usare il modello predefinito della CLI.',
+  'PIOMO CLI 路径': 'Percorso della CLI PIOMO',
+  '自动检测（omo / senpi）': 'Rilevamento automatico (omo / senpi)',
+  '可选。填写 omo.cmd / senpi 的完整路径；留空时从 PATH 与常见安装位置自动检测。': 'Facoltativo. Inserisci il percorso completo di omo.cmd / senpi; se vuoto, la ricerca avviene in PATH e nelle posizioni di installazione comuni.',
+  'CLI 已就绪': 'CLI pronta',
+  '未检测到 PIOMO CLI': 'CLI PIOMO non trovata',
+  '正在读取…': 'Lettura in corso…',
+  '重新检测并读取模型': 'Rileva di nuovo e carica i modelli',
+  '无法连接 PIOMO 服务，请确认开发服务正在运行。': 'Impossibile raggiungere il servizio PIOMO. Verifica che il server di sviluppo sia in esecuzione.',
+  '无法读取 PIOMO 模型，请稍后重试。': 'Impossibile leggere i modelli PIOMO. Riprova più tardi.',
+  '服务端运行仅支持已配置的 API / Codex / Copilot / Claude Code / PIOMO 模型。': 'Le esecuzioni lato server supportano solo modelli API / Codex / Copilot / Claude Code / PIOMO configurati.',
   '建议改用 {model}': 'Usa {model} invece',
   ...itSettingsStorage,
 };
