@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MediaAsset } from '../editor/types';
+import { patchTrackedJob, registerTrackedJob } from '../persist/jobRegistryStore';
 import {
   editDraft, initialDraft, panelCapabilities, panelRequest, poolImages, reconcileDraft, type DraftEdit,
 } from './generationPanelModel';
@@ -82,15 +83,34 @@ export function useGenerationPanel({ projectId, assets, offlineAssetIds, beforeS
     setDraft(d => ({ ...d, approved: false }));
     const body = { ...request.body, operationId };
     let posted = false;
+    let reserved = false;
     try {
       await beforeSubmit?.(operationId, projectId, body);
       if (!mounted.current) return;
+      await registerTrackedJob({
+        projectId, operationId, jobId: operationId, status: 'submitting', provider: 'gflow',
+        toolName: request.route === '/generate/image' ? 'submit_image' : 'submit_video',
+        timestamps: { submittedAt: Date.now() },
+      });
+      reserved = true;
+      if (!mounted.current) return;
       posted = true;
       const response = await panelPost(request.route, body);
-      if (mounted.current) setJob(jobFromResponse(response.status, response.data, operationId));
+      const next = jobFromResponse(response.status, response.data, operationId);
+      if (mounted.current) setJob(next);
+      if (next.state === 'failedBeforeSubmit') {
+        await patchTrackedJob(projectId, operationId, {
+          status: 'failed', retryClass: 'provider-terminal', error: next.detail,
+        });
+      }
     } catch {
       if (mounted.current) setJob({ state: posted ? 'outcomeUnknown' : 'failedBeforeSubmit', operationId });
-    } finally { submitLock.current = false; }
+    } finally {
+      submitLock.current = false;
+      if (reserved && !posted) {
+        await patchTrackedJob(projectId, operationId, { status: 'failed', retryClass: 'provider-terminal' });
+      }
+    }
   };
 
   const checkProgress = useCallback(async () => {

@@ -15,6 +15,7 @@ import { MusicAutoAnalysisPreference } from '../audio/intelligence/MusicAnalysis
 import { Icon } from '../components/icons';
 import type { MediaAsset } from '../editor/types';
 import { useT } from '../i18n/locale';
+import { invokeAction } from '../shortcuts/actionRegistry';
 import { SemanticSearchControls } from './semantic-search/SemanticSearchControls';
 import type { SemanticMatch } from './semantic-search/types';
 import type { MediaSortKey, MediaTypeFilter } from './mediaPoolFilter';
@@ -145,6 +146,7 @@ export function MediaPoolToolbar(props: MediaPoolToolbarProps) {
         <input aria-label={t('搜索素材')} value={props.query} onChange={(event) => props.onQueryChange(event.target.value)} placeholder={t('搜索')} />
       </label>
       <SemanticSearchControls scopeId={props.scopeId} assets={props.assets} onResultsChange={props.onSemanticResults} openRequest={props.semanticOpenRequest} />
+      <button className="cc-media-icon cc-tip" aria-label={t('AI 生成')} data-tip={t('AI 生成')} onClick={() => invokeAction('open-ai-generate', undefined, 'toolbar')}><Icon name="sparkles" size={19} /></button>
       <button className="cc-media-icon cc-tip" aria-label={t('上传素材')} data-tip={t('上传素材')} disabled={props.busy} onClick={props.onUpload}><Icon name="upload" size={19} /></button>
       {props.busy && !props.watchBusy && props.onCancelImport && <button className="cc-media-icon cc-tip" aria-label={t('取消导入（已开始的文件将完成处理）')} data-tip={t('取消导入（已开始的文件将完成处理）')} onClick={props.onCancelImport}><Icon name="x" size={16} /></button>}
       {props.busy && props.uploadRatio != null && <span className="cc-media-upload-pct" title={t('上传中')}>{Math.round(props.uploadRatio * 100)}%</span>}

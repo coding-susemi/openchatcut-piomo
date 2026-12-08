@@ -304,6 +304,7 @@ export async function acknowledgeIngestedGenerationResults(
     const next = jobs.map((job) => {
       const resultAssetIds = resultAssetIdsOf(job);
       if (job.resultIngestedAt !== undefined
+        || job.resultProjectId !== projectId
         || !resultAssetIds.length
         || !resultAssetIds.every((id) => assetIds.has(id))) return job;
       changed = true;
@@ -352,7 +353,10 @@ export async function applyGenerationJobReports(projectId: string, reports: read
   if (!reports.length) return;
   await enqueueProjectWrite(projectId, async () => {
     const list = await readJobs(projectId);
-    await writeJobs(projectId, reconcileJobReports(projectId, list, reports, Date.now()));
+    const next = reconcileJobReports(projectId, list, reports, Date.now());
+    if (next.length !== list.length || next.some((job, index) => job !== list[index])) {
+      await writeJobs(projectId, next);
+    }
   });
 }
 
@@ -376,7 +380,7 @@ export async function resumeOpenGenerationJobs(
   const currentState = opts.getState();
   const existingAssets = new Set((currentState.assets ?? []).map((asset) => asset.id));
   for (const job of open) {
-    if (normalizeStatus(job.status) !== 'complete' || !job.resultSnapshots?.length) continue;
+    if (normalizeStatus(job.status) !== 'complete' || job.resultProjectId !== projectId || !job.resultSnapshots?.length) continue;
     const assets = job.resultSnapshots
       .map((result) => mediaAssetFromResult(result, currentState.fps))
       .filter((asset): asset is MediaAsset => asset !== null);

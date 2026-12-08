@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { PlayerRef } from '@remotion/player';
 import type { AgentContext } from '../agent/context';
 import { AUDIO_ASSETS } from '../audio/library';
@@ -108,6 +108,7 @@ interface AgentContextOptions {
   changeCreativeMode: (id: string | null) => void;
   allTemplatesRef: MutableRefObject<AgentContext['templates']>;
   flushBeforeLeaveRef: MutableRefObject<() => Promise<boolean>>;
+  ensureGenerationSavedRef: MutableRefObject<() => Promise<boolean>>;
   getUndoTarget: () => ProjectDoc | null;
   getRedoTarget: () => ProjectDoc | null;
 }
@@ -115,9 +116,14 @@ interface AgentContextOptions {
 function useAgentContext(options: AgentContextOptions): AgentContext {
   const {
     commands, projectId, onRename, stateRef, docRef, offlineSrcsRef,
-    creativeModeRef, changeCreativeMode, allTemplatesRef, flushBeforeLeaveRef,
+    creativeModeRef, changeCreativeMode, allTemplatesRef, flushBeforeLeaveRef, ensureGenerationSavedRef,
     getUndoTarget, getRedoTarget,
   } = options;
+  const activeProject = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeProject.current = projectId;
+    return () => { activeProject.current = null; };
+  }, [projectId]);
   return useMemo(() => ({
     commands,
     getState: () => stateRef.current,
@@ -131,6 +137,12 @@ function useAgentContext(options: AgentContextOptions): AgentContext {
     get templates() { return allTemplatesRef.current; },
     audio: AUDIO_ASSETS,
     getProjectId: () => projectId,
+    generationImportTarget: {
+      commands,
+      getState: () => stateRef.current,
+      isCurrent: () => activeProject.current === projectId,
+      ensureSaved: () => ensureGenerationSavedRef.current(),
+    },
     openProject: async (nextProjectId: string) => {
       if (!(await flushBeforeLeaveRef.current())) return { ok: false, error: '当前工程保存失败，已阻止切换工程' };
       if (nextProjectId === projectId) return { ok: true };
@@ -140,7 +152,7 @@ function useAgentContext(options: AgentContextOptions): AgentContext {
     onProjectRenamed: onRename,
   }), [
     commands, projectId, onRename, changeCreativeMode, stateRef, docRef, offlineSrcsRef,
-    creativeModeRef, allTemplatesRef, flushBeforeLeaveRef, getUndoTarget, getRedoTarget,
+    creativeModeRef, allTemplatesRef, flushBeforeLeaveRef, ensureGenerationSavedRef, getUndoTarget, getRedoTarget,
   ]);
 }
 
@@ -153,6 +165,7 @@ export function useEditorAgentEnvironment(options: EditorAgentEnvironmentOptions
   const stateRef = useLiveRef(state);
   const docRef = useLiveRef(doc);
   const flushBeforeLeaveRef = useRef<() => Promise<boolean>>(async () => true);
+  const ensureGenerationSavedRef = useRef<() => Promise<boolean>>(async () => false);
   const playerRef = useRef<PlayerRef | null>(null);
   const offlineMedia = useOfflineMedia(doc);
   const creative = useCreativeMode(projectId);
@@ -165,11 +178,11 @@ export function useEditorAgentEnvironment(options: EditorAgentEnvironmentOptions
   const templates = useAllTemplates();
   const applyInspectorSelection = useApplyInspectorSelection(stateRef, commands, options.translate);
   const agentCtx = useAgentContext({
-    ...options, stateRef, docRef, flushBeforeLeaveRef, ...offlineMedia, ...creative, ...templates,
+    ...options, stateRef, docRef, flushBeforeLeaveRef, ensureGenerationSavedRef, ...offlineMedia, ...creative, ...templates,
   });
   const [previewState, setPreviewState] = useState<TimelineState | null>(null);
   return {
-    historyGesture, stateRef, docRef, flushBeforeLeaveRef, playerRef,
+    historyGesture, stateRef, docRef, flushBeforeLeaveRef, ensureGenerationSavedRef, playerRef,
     applyInspectorSelection, agentCtx, previewState, setPreviewState,
     ...offlineMedia, ...creative, ...previewStatuses, ...templates,
   };

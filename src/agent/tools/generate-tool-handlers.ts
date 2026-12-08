@@ -6,13 +6,13 @@ import { submitSound, type SoundGenerationSubmission } from '../../generate/soun
 import { submitSubtitleExport, type SubmitSubtitleExportArgs } from '../../generate/subtitles';
 import { submitMediaExport, type SubmitMediaExportArgs } from '../../generate/media-export';
 import { trackGenerationProgress } from '../../generate/progress';
+import { pollProjectGenerationJobs } from '../../generate/projectImport';
 import { submitVideo, type VideoGenerationSubmission } from '../../generate/video';
 import { submitVoice } from '../../generate/voice';
 import { timelineToFcpxml, type NleFormat } from '../../export/fcpxml';
 import { fcpxmlMediaLocations } from '../../export/exportMediaSources';
 import { recordExport } from '../../persist/exportHistoryStore';
 import {
-  applyGenerationJobReports,
   cacheMediaFromUrl,
   registerTrackedJob,
   patchTrackedJob,
@@ -257,18 +257,18 @@ async function trackProgressHandler(args: GenerateArgs, ctx: AgentContext): Prom
   if (!['params', 'status', 'wait', 'resume'].includes(action)) return { error: 'action must be params, status, wait, or resume' };
   const jobIds = String(args.jobIds ?? '').split(',').map((id) => id.trim()).filter(Boolean);
   const projectId = ctx.getProjectId?.();
-  const result = await trackGenerationProgress({
+  const request = {
     action,
     jobIds,
-    projectId,
     timeoutSeconds: typeof args.timeoutSeconds === 'number' ? args.timeoutSeconds : undefined,
-  }, ctx.getState());
-  if (projectId) await applyGenerationJobReports(projectId, result.reports);
-  result.completedAssets.forEach((asset) => addAsset(ctx, asset));
+  };
+  const result = projectId
+    ? await pollProjectGenerationJobs(projectId, request, ctx.generationImportTarget ?? { getState: ctx.getState })
+    : { reports: (await trackGenerationProgress(request, ctx.getState())).reports, assets: [] };
   return {
     ok: true, target: 'generation', action, reports: result.reports,
-    addedAssets: result.completedAssets.map((asset) => ({ assetId: asset.id, name: asset.name, src: asset.src, kind: asset.kind })),
-    addedTo: result.completedAssets.length ? 'media-pool' : undefined,
+    addedAssets: result.assets.map((asset) => ({ assetId: asset.id, name: asset.name, src: asset.src, kind: asset.kind })),
+    addedTo: result.assets.length ? 'media-pool' : undefined,
   };
 }
 

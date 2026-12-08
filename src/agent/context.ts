@@ -1,4 +1,5 @@
 import type { EditorCommands } from '../editor/store';
+import type { GenerationImportTarget } from '../generate/projectImport';
 import type { ProjectDoc, TimelineItem, TimelineState } from '../editor/types';
 import { trackAlias } from '../editor/types';
 import { sourceWindowForTimelineRange } from '../editor/sourceLimit';
@@ -54,6 +55,8 @@ export interface AgentContext {
   audio: AudioAsset[];
   /** Open project id (hash route /#/editor/:id). Used by project tools. */
   getProjectId?: () => string;
+  /** Only a mounted, save-gated editor can publish completed jobs to its pool. */
+  generationImportTarget?: GenerationImportTarget;
   /** Navigate editor to another project (flush + hash change). */
   openProject?: (projectId: string) => Promise<{ ok: boolean; error?: string } | void>;
   /** Dashboard/title rename when edit_project updates the open project. */

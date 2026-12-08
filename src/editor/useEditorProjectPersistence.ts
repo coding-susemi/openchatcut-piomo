@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { PlayerRef } from '@remotion/player';
-import { enqueueVisualAnalysis } from '../agent/progress/visual-analysis-jobs';
 import { useT } from '../i18n/locale';
 import { pendingAutosaveAfterObservation, recoverFailedAutosave } from '../persist/autosaveRecovery';
-import { acknowledgeIngestedGenerationResults, resumeOpenGenerationJobs } from '../persist/jobRegistryStore';
+import { acknowledgeIngestedGenerationResults } from '../persist/jobRegistryStore';
+import { createGenerationResumeWake, reconcileProjectGenerationJobs } from '../generate/projectGenerationResume';
 import {
   flushProjectSaves,
   hasPendingProjectSaves,
   hasProjectSaveFailure,
+  loadProject,
   saveProject,
 } from '../persist/projectStore';
 import type { ProjectSaveResult } from '../persist/projectStoreCoordinators';
@@ -27,6 +28,7 @@ interface EditorProjectPersistenceOptions {
   docRef: MutableRef<ProjectDoc>;
   playerRef: MutableRef<PlayerRef | null>;
   flushBeforeLeaveRef: MutableRef<() => Promise<boolean>>;
+  ensureGenerationSavedRef: MutableRef<() => Promise<boolean>>;
   onHome: () => void;
 }
 
@@ -81,7 +83,7 @@ function useEditorAutosave(projectId: string, doc: ProjectDoc): () => Promise<bo
   const t = useT();
   const { unsavedRef, enqueuePendingSave } = usePendingSaveQueue();
   const previousDocumentRef = useRef<PendingSave | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const next = { projectId, doc };
     const pending = pendingAutosaveAfterObservation(previousDocumentRef.current, next);
     previousDocumentRef.current = next;
@@ -127,28 +129,47 @@ function useBrowserSaveGuards(projectId: string, enqueuePendingSave: () => unkno
 
 function useGenerationJobResume(
   projectId: string,
+  doc: ProjectDoc,
   commands: Pick<EditorCommands, 'addAsset'>,
   stateRef: MutableRef<TimelineState>,
   docRef: MutableRef<ProjectDoc>,
-): void {
-  useEffect(() => {
+  ensureSaved: () => Promise<boolean>,
+): () => Promise<void> {
+  const wakeRef = useRef<ReturnType<typeof createGenerationResumeWake> | null>(null);
+  const initialSnapshot = useRef({ projectId, assets: doc.assets ?? [], acknowledged: false });
+  const wake = useCallback(() => wakeRef.current?.wake() ?? Promise.resolve(), []);
+  useLayoutEffect(() => {
     let alive = true;
-    void (async () => {
-      await acknowledgeIngestedGenerationResults(projectId, docRef.current.assets ?? []).catch(() => undefined);
-      if (!alive) return;
-      await resumeOpenGenerationJobs(projectId, {
+    // EditorRoute mounts with a loaded project snapshot. Later acknowledgements
+    // come only from successful autosaves, never from a still-dirty render.
+    if (initialSnapshot.current.projectId !== projectId) {
+      initialSnapshot.current = { projectId, assets: docRef.current.assets ?? [], acknowledged: false };
+    }
+    const loaded = initialSnapshot.current;
+    const resume = createGenerationResumeWake(async () => {
+      if (!loaded.acknowledged) {
+        await acknowledgeIngestedGenerationResults(projectId, loaded.assets);
+        loaded.acknowledged = true;
+      }
+      if (alive) await reconcileProjectGenerationJobs(projectId, {
         getState: () => stateRef.current,
-        onAsset: (asset) => {
-          if (!alive) return;
-          if ((docRef.current.assets ?? []).some((candidate) => candidate.id === asset.id || candidate.src === asset.src)) return;
-          commands.addAsset(asset);
-          if (asset.kind !== 'audio') enqueueVisualAnalysis(asset);
-        },
-        timeoutSeconds: 180,
+        commands,
+        isCurrent: () => alive,
+        ensureSaved,
       });
-    })();
-    return () => { alive = false; };
-  }, [projectId, commands, stateRef, docRef]);
+    });
+    wakeRef.current = resume;
+    const timer = window.setInterval(() => { void wake(); }, 5000);
+    void wake();
+    return () => {
+      alive = false;
+      resume.stop();
+      wakeRef.current = null;
+      window.clearInterval(timer);
+    };
+  }, [projectId, commands, stateRef, docRef, ensureSaved, wake]);
+  useEffect(() => { void wake(); }, [doc, wake]);
+  return wake;
 }
 
 function useActiveTimelineSeek(activeTimelineId: string, playerRef: MutableRef<PlayerRef | null>): void {
@@ -170,21 +191,30 @@ export function useEditorProjectPersistence({
   docRef,
   playerRef,
   flushBeforeLeaveRef,
+  ensureGenerationSavedRef,
   onHome,
-}: EditorProjectPersistenceOptions): { handleHome: () => Promise<void> } {
+}: EditorProjectPersistenceOptions): { handleHome: () => Promise<void>; resumeGeneration: () => Promise<void> } {
   const flushBeforeLeave = useEditorAutosave(projectId, doc);
   useEffect(() => registerStorageSaveBarrier(async () => {
     if (!await flushBeforeLeave()) return false;
     await flushChatWritesChecked(projectId);
     return true;
   }), [flushBeforeLeave, projectId]);
-  flushBeforeLeaveRef.current = flushBeforeLeave;
-  useGenerationJobResume(projectId, commands, stateRef, docRef);
+  const ensureGenerationSaved = useCallback(async () => {
+    if (!await flushBeforeLeaveRef.current()) return false;
+    // An empty route may open before it has any durable project document.
+    return (await loadProject(projectId)) !== null;
+  }, [flushBeforeLeaveRef, projectId]);
+  useLayoutEffect(() => {
+    flushBeforeLeaveRef.current = flushBeforeLeave;
+    ensureGenerationSavedRef.current = ensureGenerationSaved;
+  }, [flushBeforeLeaveRef, flushBeforeLeave, ensureGenerationSavedRef, ensureGenerationSaved]);
+  const resumeGeneration = useGenerationJobResume(projectId, doc, commands, stateRef, docRef, ensureGenerationSaved);
   useActiveTimelineSeek(doc.activeTimelineId, playerRef);
 
   const handleHome = useCallback(async (): Promise<void> => {
     if (await flushBeforeLeave()) onHome();
   }, [flushBeforeLeave, onHome]);
 
-  return { handleHome };
+  return { handleHome, resumeGeneration };
 }

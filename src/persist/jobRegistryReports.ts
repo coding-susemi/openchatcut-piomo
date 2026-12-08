@@ -14,6 +14,7 @@ function reportPatch(report: GenerationJobReport): TrackedJobPatch {
     resultAssetId: primaryResult?.assetId,
     resultAssetIds: resultAssetIds.length ? resultAssetIds : undefined,
     resultSnapshots: results.length ? results : undefined,
+    resultProjectId: results.length ? report.projectId : undefined,
     provider: report.provider,
     providerTaskId: report.providerTaskId,
     resultUrls: report.resultUrls ?? (report.pendingDownloadUrl ? [report.pendingDownloadUrl] : undefined),
@@ -23,6 +24,12 @@ function reportPatch(report: GenerationJobReport): TrackedJobPatch {
 }
 
 function applyReport(job: TrackedJob, report: GenerationJobReport, now: number): TrackedJob {
+  // A paid operation with an uncertain outcome must stay discoverable by its
+  // original project, even if its first reconciliation is hours later.
+  if (job.provider === 'gflow' && (report.status === 'not_found'
+    || report.status === 'failed' && (report.receiptState === 'prepared' || report.receiptState === 'dispatch_fenced'))) return job;
+  if (job.status === 'succeeded' && report.status !== 'succeeded') return job;
+  if (job.resultProjectId === job.projectId && report.projectId === undefined) return job;
   // A refresh can race the original request while provider preflight is still
   // materializing a source slice. Keep the awaited local intent open until
   // the stable operation id appears in the server journal.
@@ -82,6 +89,7 @@ function jobFromReport(projectId: string, report: GenerationJobReport, now: numb
     resultAssetId: patch.resultAssetId,
     resultAssetIds: patch.resultAssetIds,
     resultSnapshots: patch.resultSnapshots,
+    resultProjectId: patch.resultProjectId,
     retryClass: report.retryClass,
     error: report.error,
     params: report.params,
@@ -100,13 +108,16 @@ export function reconcileJobReports(
 ): TrackedJob[] {
   const remaining = new Set(reports);
   const next = list.map((job) => {
-    const report = reports.find((candidate) => (
+    const report = reports.find((candidate) => (candidate.projectId === projectId
+      || candidate.projectId === undefined && (job.provider !== 'gflow' || candidate.status === 'not_found')) && (
       candidate.operationId ? candidate.operationId === job.operationId : candidate.jobId === job.jobId
     ));
     if (!report) return job;
     remaining.delete(report);
     return applyReport(job, report, now);
   });
-  for (const report of remaining) next.push(jobFromReport(projectId, report, now));
+  for (const report of remaining) {
+    if (report.projectId === projectId) next.push(jobFromReport(projectId, report, now));
+  }
   return next;
 }

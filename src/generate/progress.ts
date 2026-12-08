@@ -54,6 +54,17 @@ interface ProgressResponse {
   error?: string;
 }
 
+export function mediaAssetFromGenerationResult(result: GenerationJobResult, fps: number): MediaAsset | null {
+  if (!result.assetId || !result.name || !result.path || !result.kind
+    || typeof result.durationSeconds !== 'number' || !Number.isFinite(result.durationSeconds)
+    || result.durationSeconds <= 0) return null;
+  return {
+    id: result.assetId, name: result.name, kind: result.kind, src: result.path,
+    durationInFrames: Math.max(1, Math.round(result.durationSeconds * fps)),
+    width: result.width, height: result.height,
+  };
+}
+
 export async function trackGenerationProgress(
   args: TrackGenerationProgressArgs,
   state: TimelineState,
@@ -65,25 +76,18 @@ export async function trackGenerationProgress(
   });
   const data = await response.json().catch(() => ({})) as ProgressResponse;
   if (!response.ok) throw new Error(data.error ?? `generation progress failed (${response.status})`);
-  const reports = data.reports ?? [];
+  const requested = new Set(args.jobIds);
+  const reports = (data.reports ?? []).filter(report => requested.has(report.jobId)
+    && (report.projectId === undefined || report.projectId === args.projectId));
   const existing = new Set((state.assets ?? []).map((asset) => asset.id));
   const completedAssets: MediaAsset[] = [];
 
   for (const report of reports) {
     const results = report.results?.length ? report.results : report.result ? [report.result] : [];
-    if (args.action === 'params' || !isComplete(report.status)) continue;
+    if (args.action === 'params' || !args.projectId || report.projectId !== args.projectId || !isComplete(report.status)) continue;
     for (const result of results) {
-      if (existing.has(String(result.assetId))) continue;
-      if (!result.assetId || !result.name || !result.path || !result.kind || !result.durationSeconds) continue;
-      const asset: MediaAsset = {
-        id: result.assetId,
-        name: result.name,
-        kind: result.kind,
-        src: result.path,
-        durationInFrames: Math.max(1, Math.round(result.durationSeconds * state.fps)),
-        width: result.width,
-        height: result.height,
-      };
+      const asset = mediaAssetFromGenerationResult(result, state.fps);
+      if (!asset || existing.has(asset.id)) continue;
       completedAssets.push(asset);
       existing.add(asset.id);
     }

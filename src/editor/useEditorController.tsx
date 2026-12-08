@@ -1,4 +1,3 @@
-import { enqueueVisualAnalysis } from '../agent/progress/visual-analysis-jobs';
 import { useAutoMusicAnalysis } from '../audio/intelligence/useAutoMusicAnalysis';
 import { isolateVoiceOnSrc } from '../audio/isolateVoice';
 import { normalizeSelectedLoudness } from '../audio/normalizeSelectedLoudness';
@@ -6,7 +5,6 @@ import { serializableDefsFor } from '../gl/fx/effects';
 import { useT } from '../i18n/locale';
 import { importMedia } from '../media/upload';
 import { useEditorMediaIngest } from '../media/useEditorMediaIngest';
-import { resumeOpenGenerationJobs } from '../persist/jobRegistryStore';
 import type { ProjectMeta } from '../persist/projectStoreCoordinators';
 import { showAppToast } from '../ui/appToast';
 import { flexCropInsetPatch } from './flexCrop';
@@ -74,7 +72,8 @@ function useEditorUiStage(props: EditorProps, base: BaseStage, environment: Envi
   const dialogs = useEditorWorkspaceDialogs({ projectId: props.project.id, doc, playerRef: agent.playerRef });
   const persistence = useEditorProjectPersistence({
     projectId: props.project.id, doc, commands, stateRef: agent.stateRef, docRef: agent.docRef,
-    playerRef: agent.playerRef, flushBeforeLeaveRef: agent.flushBeforeLeaveRef, onHome: props.onHome,
+    playerRef: agent.playerRef, flushBeforeLeaveRef: agent.flushBeforeLeaveRef,
+    ensureGenerationSavedRef: agent.ensureGenerationSavedRef, onHome: props.onHome,
   });
   const panels = useEditorWorkspacePanels({ commands });
   const ingest = useEditorMediaIngest({
@@ -107,14 +106,14 @@ function buildEditorWorkspaceViewProps(
   const { historyGesture, stateRef, applyInspectorSelection, docRef, offlineSrcs, offlineAssetIds, markOffline: markMediaOffline, creativeMode, changeCreativeMode, playerRef, selectedPreviewStatuses, handleSelectedPreviewStatus, allTemplates, agentCtx, previewState, setPreviewState } = environment.agent;
   const { autoGradeBusy, autoGradeSession, autoGradeTargets, cancelAutoGrade, analyzeSelectedColor, applyAutoGrade, autoGradePreviewState, selectedAutoGrade } = environment.autoGrade;
   const { chatSeed, setChatSeed, showDesign, setShowDesign, showVersions, setShowVersions, showShortcuts, setShowShortcuts, showSettings, setShowSettings, settingsRoute, setSettingsRoute, shortcutApiRef, getPlayhead } = ui.dialogs;
-  const { handleHome } = ui.persistence;
+  const { handleHome, resumeGeneration } = ui.persistence;
   const { chatCollapsed, setChatCollapsed, panelLayout, inspectorCollapsed, setInspectorCollapsed, addTemplate } = ui.panels;
   const { startAssetTranscription, ingestToPool, importMobileUpload, importToPool, dropExternalFilesToTimeline, addMediaAssetsToTimeline, importToCanvas, pasteMediaAssets, useMediaAI, useTemplateAI } = ui.ingest;
   const { exportJobs, activeExportJobs, exportOpen, setExportOpen, relinkMediaAsset } = ui.exportActions;
   return {
     gridTemplateColumns: panelLayout.gridTemplateColumns,
     gridTemplateRows: panelLayout.gridTemplateRows,
-    topBar: { projectId: project.id, projectName: project.name, exporting: activeExportJobs > 0, exportJobCount: activeExportJobs, canUndo, canRedo, onHome: handleHome, onRename, onResumeGeneration: () => resumeOpenGenerationJobs(project.id, { getState: () => stateRef.current, onAsset: (asset) => { if ((docRef.current.assets ?? []).some((item) => item.id === asset.id || item.src === asset.src)) return; commands.addAsset(asset); if (asset.kind !== 'audio') enqueueVisualAnalysis(asset); }, timeoutSeconds: 180 }).then(() => undefined) },
+    topBar: { projectId: project.id, projectName: project.name, exporting: activeExportJobs > 0, exportJobCount: activeExportJobs, canUndo, canRedo, onHome: handleHome, onRename, onResumeGeneration: resumeGeneration },
     exportDialog: exportOpen ? { state, project: doc, projectId: project.id, projectName: project.name, exportJobs, onClose: () => setExportOpen(false) } : null,
     designStylePanel: showDesign ? { style: doc.designStyle, onApply: commands.setDesignStyle, onClose: () => setShowDesign(false) } : null,
     versionHistory: showVersions ? { projectId: project.id, currentDoc: doc, onRestore: (d) => { commands.applyDoc(d); setShowVersions(false); }, onClose: () => setShowVersions(false) } : null,

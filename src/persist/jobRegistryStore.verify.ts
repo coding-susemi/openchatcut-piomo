@@ -173,6 +173,7 @@ await registerTrackedJob({
 await applyGenerationJobReports(ingestionProjectId, [{
   operationId: 'multi-result-ingestion',
   jobId: 'multi-result-ingestion',
+  projectId: ingestionProjectId,
   status: 'succeeded',
   results: [
     {

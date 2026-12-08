@@ -48,6 +48,8 @@ export interface TrackedJob {
   resultIngestedAt?: number;
   /** Durable provider result metadata used when the server journal expires before ingestion. */
   resultSnapshots?: GenerationJobResult[];
+  /** Explicit projectId from the report that supplied the results, not the registry row owner. */
+  resultProjectId?: string;
   retryClass?: GenerationRetryClass;
   error?: string;
   timestamps: GenerationOperationTimestamps;
@@ -68,6 +70,7 @@ export interface TrackedJobPatch extends Partial<Pick<TrackedJob,
   | 'provider'
   | 'model'
   | 'resultSnapshots'
+  | 'resultProjectId'
   | 'providerTaskId'
   | 'resultUrls'
   | 'retryClass'
@@ -113,6 +116,7 @@ export function normalizeTrackedJob(value: unknown): TrackedJob | null {
       ?.map((result) => result.assetId)
       .filter((id): id is string => typeof id === 'string' && id.length > 0),
     resultSnapshots,
+    resultProjectId: typeof stored.resultProjectId === 'string' ? stored.resultProjectId : undefined,
     timestamps: {
       createdAt: typeof rawTimestamps.createdAt === 'number' ? rawTimestamps.createdAt : stored.createdAt,
       submittedAt: typeof rawTimestamps.submittedAt === 'number' ? rawTimestamps.submittedAt : undefined,
