@@ -105,6 +105,13 @@ const ROUTING_GROUPS: readonly RoutingGroup[] = [
     ],
   },
   {
+    requestKeywords: [
+      'highlight', 'highlights', 'shorts', 'viral moment', 'best moment', 'vod', 'live replay',
+      '高光', '精彩片段', '切片', '直播回放', '录播', '하이라이트', '쇼츠', '명장면', '다시보기',
+    ],
+    tools: ['probe_video_highlights', 'import_url_section', 'download_media', 'probe_media'],
+  },
+  {
     requestKeywords: ['import', 'upload', 'download', 'media', 'asset', 'stock', '素材', '导入', '上传', '下载', '媒体', '版权'],
     tools: [
       'search_media', 'manage_media_pool', 'download_media', 'push_asset', 'import_url_asset',

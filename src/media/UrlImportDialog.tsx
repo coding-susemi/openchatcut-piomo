@@ -3,6 +3,7 @@ import type { MediaAsset } from '../editor/types';
 import { useT } from '../i18n/locale';
 import { isYtDlpCookieMode, YT_DLP_COOKIES_MAX_BYTES, type YtDlpCookieMode } from '../../shared/yt-dlp';
 import { importMediaFromUrl } from './urlImport';
+import { UrlHighlightFinder } from './UrlHighlightFinder';
 
 interface UrlImportDialogProps {
   fps: number;
@@ -228,6 +229,17 @@ export function UrlImportDialog({ fps, onClose, onImported }: UrlImportDialogPro
         </label>
       </div>
       <span className="cc-url-import-hint">{t('时间格式：12:30 或 1:02:03；都留空则下载完整视频。')}</span>
+      <UrlHighlightFinder
+        url={url}
+        fps={fps}
+        cookieMode={cookieMode}
+        onImported={onImported}
+        onFillRange={(start, end) => {
+          setStartTime(start);
+          setEndTime(end);
+          setError(null);
+        }}
+      />
       <section className="cc-url-import-auth" aria-label={t('认证 / 会员专属视频（可选）')}>
         <div className="cc-url-import-auth-head">
           <strong>{t('认证 / 会员专属视频（可选）')}</strong>

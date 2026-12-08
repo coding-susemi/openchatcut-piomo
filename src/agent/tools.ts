@@ -48,6 +48,10 @@ import { MG_CODE_TOOL_NAMES, MG_CODE_TOOL_SCHEMAS } from './tools/schemas/mg-cod
 import { PLUGIN_SKILL_TOOL_NAMES, PLUGIN_SKILL_TOOL_SCHEMAS } from './tools/schemas/plugin-skill-tools';
 import { RUN_CODE_TOOL_NAMES, RUN_CODE_TOOL_SCHEMAS } from './tools/schemas/run-code-tools';
 import { PROBE_TOOL_NAMES, PROBE_TOOL_SCHEMAS } from './tools/schemas/probe-tools';
+import {
+  HIGHLIGHT_VIDEO_TOOL_NAMES,
+  HIGHLIGHT_VIDEO_TOOL_SCHEMAS,
+} from './tools/schemas/highlight-video-tools';
 import { MULTICAM_TOOL_NAMES, MULTICAM_TOOL_SCHEMAS } from './tools/schemas/multicam-tools';
 import { LOCAL_TEXT_TOOL_NAMES, LOCAL_TEXT_TOOL_SCHEMAS } from './tools/schemas/local-text-tools';
 import { UNDO_TOOL_NAMES, UNDO_TOOL_SCHEMAS } from './tools/schemas/undo-tools';
@@ -169,6 +173,8 @@ export const TOOL_SCHEMAS: AgentToolSchema[] = [
   ...RUN_CODE_TOOL_SCHEMAS,
   // Import probe: probe_media reads hasAudioTrack/fps/duration through ffprobe.
   ...PROBE_TOOL_SCHEMAS,
+  // Long-VOD discovery: probe_video_highlights scans heatmap/chat/captions; import_url_section imports padded peaks.
+  ...HIGHLIGHT_VIDEO_TOOL_SCHEMAS,
   // Professional timeline: persistent clock/audio multicam, range switches, and linked/sync-lock groups.
   ...MULTICAM_TOOL_SCHEMAS,
   // Undo/redo: undo_last_change / redo_last_change submit history snapshots as normal edits.
@@ -268,6 +274,9 @@ const EXECUTOR_GROUPS: ReadonlyArray<readonly [ReadonlySet<string>, ToolExecutor
   [PLUGIN_SKILL_TOOL_NAMES, async () => (await import('./tools/plugin-skill-tools')).execPluginSkillTool],
   [RUN_CODE_TOOL_NAMES, async () => (await import('./tools/run-code-tools')).execRunCodeTool],
   [PROBE_TOOL_NAMES, async () => (await import('./tools/probe-tools')).execProbeTool],
+  [HIGHLIGHT_VIDEO_TOOL_NAMES, async () => (
+    await import('./tools/highlight-video-tools')
+  ).execHighlightVideoTool],
   [MULTICAM_TOOL_NAMES, async () => (await import('./tools/multicam-tools')).execMulticamTool],
   [UNDO_TOOL_NAMES, async () => {
     const { execUndoTool } = await import('./tools/undo-tools');

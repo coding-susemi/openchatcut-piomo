@@ -17,6 +17,8 @@ The agent cannot read the user's filesystem. If the user gives you a `/Users/...
 
 Use `download_media` with a single URL or a batch array. The server fetches, stores under `/media/uploads/`, and registers pool assets. Prefer this for stock/web media the user pointed at. After download, the asset behaves like any other media-pool asset.
 
+For a long video/VOD where the user wants highlights or shorts, do not download the whole file. Call `probe_video_highlights` first: it reads only the heatmap, live chat replay, and captions, and returns padded candidates. Pick or confirm the moments, then call `import_url_section` with a candidate `startTime`/`endTime`. Set `addToTimeline` only when the user wants the clips placed now.
+
 ## Path 3 — external host transfer
 
 Call `import_media` with `{"action":"create_session", "assetType":..., "filename":..., "contentType":..., "size":...}`. It returns one short-lived upload slot bound to the current project, session, asset identity, basename, `POST`, MIME type, and exact byte count. A host-side script may upload to that exact URL with the declared headers. The agent sandbox cannot reach the user's localhost, so do not attempt the transfer from `run_code`.

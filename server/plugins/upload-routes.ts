@@ -21,6 +21,7 @@ import { diskUpload } from './upload-route-storage.ts';
 import { handleImportUrl, handleUpload } from './upload-route-write.ts';
 import { updateYtDlp, ytDlpBinaryInfo } from './yt-dlp-binary.ts';
 import { handleYtDlpCookies } from './yt-dlp-cookies.ts';
+import { handleYtDlpHighlights } from './yt-dlp-highlights.ts';
 
 export { directR2UploadAllowed, maxUploadBytes } from './upload-route-http.ts';
 
@@ -319,5 +320,8 @@ export function registerUploadRoutes(
       ? requireEditorRead(req, res)
       : requireEditorMutation(req, res);
     if (authorized) void handleYtDlpCookies(req, res);
+  });
+  server.middlewares.use('/api/ytdlp/highlights', (req, res) => {
+    if (requireEditorMutation(req, res)) void handleYtDlpHighlights(req, res);
   });
 }

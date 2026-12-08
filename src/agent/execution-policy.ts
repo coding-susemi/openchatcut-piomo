@@ -40,10 +40,11 @@ export function normalizeAgentToolInvocationArgs(
 const READ_TOOLS = new Set([
   'read_agent_artifact', 'ToolSearch', 'track_progress', 'track_export', 'track_social_publish',
   'inspect_color', 'analyze_music', 'inspect_music', 'music_edit_plan', 'music_image_plan', 'probe_media',
+  'probe_video_highlights',
   'analyze_scene_quality', 'report_user_friction', 'get_editor_url',
 ]);
 const PERSISTENT_LOCAL_TOOLS = new Set([
-  'download_media', 'push_asset', 'import_url_asset', 'import_media',
+  'download_media', 'push_asset', 'import_url_asset', 'import_media', 'import_url_section',
   'import_asset', 'import_assets', 'import_folder',
   'finalize_uploaded_asset', 'install_skill', 'run_skill_script',
   'manage_skill', 'manage_template', 'manage_versions', 'manage_project',

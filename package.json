@@ -24,7 +24,7 @@
     "sync:mediapipe": "node scripts/sync-mediapipe.mjs",
     "sync:whisper-cli": "node scripts/sync-whisper-cli.mjs",
     "sync:yt-dlp": "node scripts/sync-yt-dlp.mjs",
-    "verify:yt-dlp": "tsx server/plugins/yt-dlp-import.verify.ts",
+    "verify:yt-dlp": "tsx server/plugins/yt-dlp-import.verify.ts && tsx server/plugins/yt-dlp-highlights.verify.ts",
     "generate:server-tool-catalog": "tsx server/agent-runs/generate-tool-catalog.mts",
     "verify:server-tool-catalog": "tsx server/agent-runs/generate-tool-catalog.mts --check",
     "predev": "npm run sync:mediapipe && npm run sync:whisper-cli && npm run sync:yt-dlp && npm run verify:server-tool-catalog",
