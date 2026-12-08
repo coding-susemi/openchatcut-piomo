@@ -1,24 +1,17 @@
 import { generateFalVideo } from './fal-client.ts';
-import { getKey } from '../keystore.ts';
 import { proxyDispatcher } from '../outbound-proxy.ts';
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import {
-  createGenerationJob,
   IncompleteGenerationResultError,
   generationResultCheckpoint,
-  registerGenerationJobResumer,
   requireGenerationResultUrls,
-  type GenerationJobSnapshot,
   type GenerationResult,
   type RegisterGenerationDownload,
   type RegisterGenerationProviderTask,
 } from './generation-jobs.ts';
 import {
-  materializeVideoReferences,
   mediaDataUrl,
   providerMediaUrl,
-  ServerReferencePreflightError,
 } from './video-media.ts';
 import { generateGeminiOmniVideo, geminiOmniResultFetch } from './gemini-omni-video-provider.ts';
 import { generateGrokVideo } from './grok-video-provider.ts';
@@ -28,61 +21,17 @@ import { generateAgnesVideo } from './agnes-video-provider.ts';
 export { agnesVideoRetrieveUrl } from './agnes-video-provider.ts';
 import { saveVideoResults } from './video-result-save.ts';
 import {
-  seedanceApiResolution, validateVideoRequest, validateSavedVideoRequest, videoSeconds,
-  type KlingVideoReferType, type ValidVideoRequest, type VideoRequest,
+  seedanceApiResolution, videoSeconds,
+  type KlingVideoReferType, type ValidVideoRequest,
 } from './video-validation.ts';
 export { hailuoApiResolution, seedanceApiResolution, validateVideoRequest } from './video-validation.ts';
+import { registerVideoJobResumers, registerVideoRoute, type VideoOptions } from './video-routes.ts';
 // Attach the configured outbound proxy through undici.
 type FetchInit = Parameters<typeof fetch>[1] & { dispatcher?: unknown };
 const fetchWithProxy = (url: RequestInfo | URL, init?: FetchInit): Promise<Response> =>
   fetch(url, { ...init, dispatcher: proxyDispatcher() } as RequestInit);
 
 const VIDEO_FAILURES = new Set(['failed', 'expired', 'cancelled']);
-
-interface VideoOptions {
-  seedanceBaseUrl: string;
-  seedanceApiKey: string;
-  seedanceModel: string;
-  klingBaseUrl: string;
-  klingApiKey: string;
-  klingModel: string;
-  minimaxBaseUrl: string;
-  minimaxApiKey: string;
-  minimaxModel: string;
-  byteplusBaseUrl: string;
-  byteplusApiKey: string;
-  byteplusModel: string;
-  xaiBaseUrl: string;
-  xaiApiKey: string;
-  xaiVideoModel: string;
-  ofoxBaseUrl: string;
-  ofoxApiKey: string;
-  ofoxVideoModel: string;
-  agnesBaseUrl: string;
-  agnesApiKey: string;
-  agnesVideoModel: string;
-  geminiBaseUrl: string;
-  geminiApiKey: string;
-  geminiOmniVideoModel: string;
-}
-
-async function readJson(req: IncomingMessage): Promise<VideoRequest> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += bytes.length;
-    if (total > 1_000_000) throw new Error('request body too large');
-    chunks.push(bytes);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as VideoRequest;
-}
-
-function sendJson(res: ServerResponse, status: number, body: unknown) {
-  res.statusCode = status;
-  res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify(body));
-}
 
 async function providerError(response: Response): Promise<string> {
   const text = await response.text();
@@ -397,73 +346,12 @@ async function runVideoOperation(
   return download();
 }
 export function videoGenerationPlugin(options: VideoOptions): Plugin {
-  for (const provider of ['seedance2', 'kling', 'hailuo', 'byteplus', 'grok-imagine-video', 'ofox', 'agnes-video', 'fal', 'gemini-omni'] as const) {
-    registerGenerationJobResumer('submit_video', provider, async (
-      snapshot: GenerationJobSnapshot,
-      _update,
-      registerDownload,
-      registerProviderTask,
-    ) => {
-      const input = validateSavedVideoRequest(snapshot.params as VideoRequest);
-      const name = snapshot.label
-        || String(input.name ?? '').trim()
-        || `Video · ${(input.prompt || input.multiPrompts?.[0]?.prompt || input.model).slice(0, 36)}`;
-      return runVideoOperation(
-        snapshot.operationId,
-        name,
-        input,
-        options,
-        registerDownload,
-        registerProviderTask,
-        snapshot.providerTaskId,
-        snapshot.resultUrls,
-      );
-    });
-  }
+  const runner = { expectedResultCount: expectedVideoResultCount, run: runVideoOperation };
+  registerVideoJobResumers(options, runner);
   return {
     name: 'openchatcut-video-generation',
     configureServer(server) {
-      server.middlewares.use('/generate/video', async (req, res) => {
-        if (req.method !== 'POST') { sendJson(res, 405, { error: 'method not allowed — use POST' }); return; }
-        try {
-          const raw = await readJson(req);
-          if (raw.model === 'fal' && !raw.falModel) raw.falModel = getKey('FAL_VIDEO_MODEL').trim() || undefined;
-          const input = validateVideoRequest(await materializeVideoReferences(raw));
-          // Persist the resolved choice so settings changes cannot redirect a retry.
-          if (input.model === 'fal') raw.falModel = input.falModel;
-          const name = String(input.name ?? '').trim() || `Video · ${(input.prompt || input.multiPrompts?.[0]?.prompt || input.model).slice(0, 36)}`;
-          const submitArgs = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== 'operationId'));
-          const submission = await createGenerationJob(
-            { kind: 'video', ...input },
-            (operationId, _update, registerDownload, registerProviderTask) => runVideoOperation(
-              operationId,
-              name,
-              input,
-              options,
-              registerDownload,
-              registerProviderTask,
-            ),
-            {
-              operationId: raw.operationId,
-              provider: input.model,
-              toolName: 'submit_video',
-              label: name,
-              submitArgs,
-              sourceRevisions: input.sourceRevisions,
-              expectedResultCount: expectedVideoResultCount(input),
-            },
-          );
-          sendJson(res, 202, submission);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          server.config.logger.error(`[generate:video] ${message}`);
-          if (error instanceof ServerReferencePreflightError) {
-            sendJson(res, 400, { error: message, code: error.code, issues: error.issues });
-          } else {
-            sendJson(res, 400, { error: message });
-          }
-        }
-      });
+      registerVideoRoute(server, options, runner);
     },
   };
 }
