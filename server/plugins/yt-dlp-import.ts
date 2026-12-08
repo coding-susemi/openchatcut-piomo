@@ -52,7 +52,17 @@ export function ytDlpFailure(
   stdout: string,
 ): { readonly code: YtDlpFailureCode; readonly message: string } {
   const output = `${stderr}\n${stdout}`.trim();
-  // Members-only comes first: its error text is specific, and the generic
+  // Rotated / invalidated cookies come first: YouTube emits this warning right
+  // before falling back to "Join this channel...", so checking it early tells
+  // the user *why* their Firefox/cookies.txt session failed instead of asking
+  // them to add auth they already configured.
+  if (/cookies are no longer valid|likely been rotated/i.test(output)) {
+    return {
+      code: 'cookie_auth_required',
+      message: 'Your YouTube cookies expired or rotated in the browser. Sign in to YouTube in Firefox again and close the YouTube tab before importing, or export a fresh cookies.txt from a Private window.',
+    };
+  }
+  // Members-only comes next: its error text is specific, and the generic
   // cookie branch below would otherwise swallow it into a vague sign-in hint.
   if (/members-only|members only|join this channel/i.test(output)) {
     return {

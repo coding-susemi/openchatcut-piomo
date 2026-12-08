@@ -85,6 +85,10 @@ export async function importThroughYtDlp(
         downloaded = await downloadWithYtDlp({ url, range, cookies: fallback });
       } catch (retryError) {
         if (!(retryError instanceof YtDlpImportError)) throw retryError;
+        if (retryError.code === 'cookie_auth_required') {
+          sendJson(res, 200, { ok: false, error: scrubInternalPaths(retryError.message), code: retryError.code });
+          return;
+        }
         if (shouldRetryYtDlpWithCookies(retryError.code)) {
           sendJson(res, 200, {
             ok: false, error: AUTO_AUTH_MISSING_MESSAGE, code: 'auth_setup_required',

@@ -152,6 +152,17 @@ assert.equal(
   'members_only',
 );
 assert.equal(ytDlpFailure('ERROR: Failed to decrypt with DPAPI', '').code, 'cookie_auth_required');
+assert.equal(
+  ytDlpFailure(
+    'WARNING: [youtube] The provided YouTube account cookies are no longer valid. They have likely been rotated in the browser\nERROR: [youtube] x: Join this channel to get access to members-only content',
+    '',
+  ).code,
+  'cookie_auth_required',
+);
+assert.match(
+  ytDlpFailureMessage('WARNING: [youtube] The provided YouTube account cookies are no longer valid. They have likely been rotated', ''),
+  /rotated/i,
+);
 assert.equal(ytDlpFailure("Sign in to confirm you're not a bot", '').code, 'sign_in_required');
 assert.equal(ytDlpFailure('ERROR: something odd', '').code, 'ytdlp_failed');
 assert.equal(shouldRetryYtDlpWithCookies('members_only'), true);

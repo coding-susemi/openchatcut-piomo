@@ -173,6 +173,9 @@ export async function scanVideoHighlights(input: ScanVideoHighlightsInput): Prom
       try {
         sources = await runScan(input.url, fallback, timeoutMs);
       } catch (retryError) {
+        if (retryError instanceof YtDlpHighlightError && retryError.code === 'cookie_auth_required') {
+          throw retryError;
+        }
         if (retryError instanceof YtDlpHighlightError && isCookieRetryable(retryError.code)) {
           throw new YtDlpHighlightError(AUTO_AUTH_MISSING_MESSAGE, {
             cause: retryError, code: 'auth_setup_required',
