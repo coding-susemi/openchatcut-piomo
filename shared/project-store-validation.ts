@@ -210,6 +210,7 @@ export function isAgentArtifactStoreValue(key: string, value: unknown): value is
 
 export function isProjectStoreKey(value: unknown): value is string {
   if (typeof value !== 'string' || !VALID_KEY.test(value)) return false;
+  if (value.startsWith('gflow:receipt:')) return false;
   if (STRICT_PROJECT_SCOPED_PREFIX.test(value)) {
     return projectIdFromProjectStoreKey(value) !== undefined;
   }

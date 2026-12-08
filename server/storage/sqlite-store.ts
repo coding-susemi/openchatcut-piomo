@@ -5,6 +5,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { GflowReceipt } from '../gflow/receipt-store.ts';
 import { projectIdFromProjectStoreKey } from '../../shared/project-store-validation.ts';
 import { runtimeProfile } from '../runtime-profile.ts';
 import {
@@ -46,6 +47,12 @@ function openDatabase(): DatabaseSync {
       CREATE TABLE IF NOT EXISTS kv (
         k TEXT PRIMARY KEY,
         v TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS gflow_receipts (
+        operation_id TEXT PRIMARY KEY,
+        project_id TEXT,
+        json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
       );
     `);
     database = db;
@@ -144,16 +151,53 @@ function immediateStore(db: DatabaseSync): SQLiteImmediateStore {
 
 /** Execute a synchronous read/validate/write state transition under SQLite's writer lock. */
 export function sqliteImmediateTransaction<T>(work: (store: SQLiteImmediateStore) => T): T {
+  return withImmediateDatabase((db) => work(immediateStore(db)));
+}
+
+function withImmediateDatabase<T>(work: (db: DatabaseSync) => T): T {
   const db = requireDatabase();
   db.exec('BEGIN IMMEDIATE');
   try {
-    const result = work(immediateStore(db));
+    const result = work(db);
     db.exec('COMMIT');
     return result;
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
+}
+
+function selectReceipt(db: DatabaseSync, operationId: string): GflowReceipt | null {
+  const row = db.prepare('SELECT json FROM gflow_receipts WHERE operation_id = ?').get(operationId);
+  return row ? JSON.parse(String(row.json)) as GflowReceipt : null;
+}
+
+export function claimGflowReceipt(receipt: GflowReceipt): boolean {
+  return withImmediateDatabase((db) => db.prepare(`
+    INSERT INTO gflow_receipts (operation_id, project_id, json, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(operation_id) DO NOTHING
+  `).run(receipt.operationId, receipt.projectId, encode(receipt), Date.now()).changes === 1);
+}
+
+export function readGflowReceipt(operationId: string): GflowReceipt | null {
+  return withImmediateDatabase((db) => selectReceipt(db, operationId));
+}
+
+/** Derive the patch under the writer lock; no read-check-write gap across processes. */
+export function updateGflowReceipt(
+  operationId: string,
+  patch: (current: GflowReceipt) => Pick<GflowReceipt, 'state'> & Partial<
+    Pick<GflowReceipt, 'mediaId' | 'resultSnapshot' | 'retryable' | 'failure'>
+  >,
+): GflowReceipt {
+  return withImmediateDatabase((db) => {
+    const current = selectReceipt(db, operationId);
+    if (!current) throw new Error('Unknown Gflow receipt');
+    const updated = { ...current, ...patch(current) };
+    db.prepare('UPDATE gflow_receipts SET json = ?, updated_at = ? WHERE operation_id = ?')
+      .run(encode(updated), Date.now(), operationId);
+    return updated;
+  });
 }
 
 /** Full snapshot (equivalent of readDirectoryEntries). */
