@@ -22,6 +22,7 @@ try {
     ...model(name), durations, retiresOn, maxDuration: Math.max(...durations), refCap: 3,
   });
   const raw = { installed: true, supported: true, configured: true, ready: true, path: 'fixture', version: 'fixture',
+    credits: { available: true, balance: 500, asOf: '2026-12-08T00:00:00.000Z' },
     models: { image: { models: ['nano2', 'nano-pro', 'nano2-lite', 'image4'].map(model),
       aspects: ['16:9', '9:16', '1:1', '4:3', '3:4'], defaultModel: null },
     video: { models: [video(omni, all), video('veo-lite', [4, 6, 8]), video('veo-lite-lp', [4, 6, 8])],
