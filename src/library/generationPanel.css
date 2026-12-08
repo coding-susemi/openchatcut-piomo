@@ -1,0 +1,81 @@
+/* Same compact type, control height, spacing and skin roles as the editor library. */
+.cc-library-panel[data-generation-active] .cc-main-tab:not(.selected) { color: var(--cc-text-muted); }
+.cc-generation-panel {
+  --gen-unit: 4px;
+  --gen-gap: calc(2 * var(--gen-unit));
+  --gen-inset: calc(3 * var(--gen-unit));
+  --gen-control: calc(8 * var(--gen-unit));
+  --gen-type: 13px;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--gen-inset);
+  border-top: 1px solid var(--cc-border);
+  color: var(--cc-text);
+  background: var(--cc-panel);
+  font-size: var(--gen-type);
+  line-height: 1.5;
+  caret-color: var(--cc-text);
+  scrollbar-color: var(--cc-border-light) var(--cc-panel);
+}
+.cc-gen-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gen-unit);
+  margin-bottom: var(--gen-inset);
+}
+.cc-generation-panel :is(button, select, textarea) {
+  min-height: var(--gen-control);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--cc-text-dim);
+  border-radius: var(--gen-unit);
+  background: var(--cc-inset);
+  color: var(--cc-text);
+  font: inherit;
+}
+.cc-generation-panel :is(button, select) { padding: var(--gen-unit) var(--gen-gap); cursor: pointer; }
+.cc-generation-panel button { background: var(--cc-panel-alt); }
+.cc-generation-panel button:not(:disabled):hover { background: var(--cc-hover); }
+.cc-generation-panel button:not(:disabled):active { background: var(--cc-inset); }
+.cc-generation-panel :is(button, input, textarea, select):focus-visible {
+  outline: 2px solid var(--cc-text-strong);
+  outline-offset: 2px;
+}
+.cc-generation-panel :is(button, select, textarea):disabled {
+  color: var(--cc-text-dim); border-color: var(--cc-border); background: var(--cc-panel); cursor: not-allowed;
+}
+.cc-gen-modes [role="tab"] { border-color: transparent; background: transparent; color: var(--cc-text-muted); }
+.cc-gen-modes [role="tab"][aria-selected="true"] {
+  background: var(--cc-hover); color: var(--cc-text-strong); font-weight: 600;
+}
+.cc-gen-body { display: grid; min-width: 0; gap: var(--gen-inset); }
+.cc-gen-field { display: grid; gap: var(--gen-unit); min-width: 0; color: var(--cc-text-muted); }
+.cc-gen-field textarea { width: 100%; padding: var(--gen-gap); resize: vertical; }
+.cc-gen-field textarea::placeholder { color: var(--cc-text); opacity: 1; }
+.cc-gen-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
+  gap: var(--gen-gap);
+}
+.cc-gen-picker, .cc-gen-status { display: flex; align-items: center; gap: var(--gen-gap); }
+.cc-gen-picker select { flex: 1; }
+.cc-gen-approval { display: flex; align-items: center; gap: var(--gen-gap); min-height: var(--gen-control); cursor: pointer; }
+.cc-gen-approval input { flex: none; margin: 0; accent-color: var(--cc-select); }
+.cc-gen-status {
+  flex-wrap: wrap; justify-content: space-between; padding: var(--gen-gap);
+  border-radius: var(--gen-unit); background: var(--cc-panel-alt); overflow-wrap: anywhere;
+}
+.cc-gen-status span { flex: 1 1 12em; }
+.cc-generation-panel button.cc-gen-submit:not(:disabled) {
+  background: var(--cc-text); color: var(--cc-panel); border-color: var(--cc-text); font-weight: 600;
+}
+.cc-generation-panel button.cc-gen-submit:not(:disabled):is(:hover,:active) { background: var(--cc-text-strong); }
+.cc-generation-panel ::selection { background: var(--cc-text); color: var(--cc-panel); }
+@media (pointer: coarse) {
+  .cc-generation-panel { --gen-control: 44px; --gen-type: 16px; }
+  .cc-gen-modes { gap: var(--gen-gap); }
+  .cc-gen-options { grid-template-columns: 1fr; }
+}

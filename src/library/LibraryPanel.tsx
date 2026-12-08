@@ -1,4 +1,4 @@
-import { useMemo, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { SequenceLibraryOption } from './sequenceOptions';
 import type { PlayerRef } from '@remotion/player';
 import { theme } from '../theme';
@@ -32,6 +32,9 @@ import { customTransitionUniforms, getCustomTransition } from '../gl/customTrans
 import type { ZoomEffect } from '../editor/types';
 import { Icon } from '../components/icons';
 import { parseSrt } from '../captions/srt';
+import { bindAction } from '../shortcuts/actionRegistry';
+import { GenerationPanel } from './GenerationPanel';
+import './generationPanel.css';
 
 // Two built-in LUTs implemented with published camera-log transfer functions.
 // They apply through the same pipeline as other effects.
@@ -119,7 +122,7 @@ interface LibraryPanelProps {
   onApplyZoom: (zoom: ZoomEffect) => void;
 }
 
-const MAIN_TABS = ['我的素材', '序列', '资源库', '文字稿', '字幕', '技能'] as const;
+const MAIN_TABS = ['我的素材', 'ai-generate', '序列', '资源库', '文字稿', '字幕', '技能'] as const;
 const SUB_TABS = ['MG 动画', '音效', '转场', '特效', '缩放', 'LUT'] as const;
 function localizeDefaultSequenceName(name: string, t: ReturnType<typeof useT>): string {
   const match = /^序列 (\d+)$/.exec(name);
@@ -132,6 +135,14 @@ export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddA
   const [mainTab, setMainTab] = useState<(typeof MAIN_TABS)[number]>('我的素材');
   const [subTab, setSubTab] = useState<(typeof SUB_TABS)[number]>('MG 动画');
   const [extensionOpen, setExtensionOpen] = useState(false);
+  const generationTab = useRef<HTMLButtonElement>(null);
+  const [generationOpened, setGenerationOpened] = useState(false);
+  useEffect(() => bindAction('open-ai-generate', () => {
+    setExtensionOpen(false);
+    setGenerationOpened(true);
+    setMainTab('ai-generate');
+    generationTab.current?.focus();
+  }), []);
   const [directoryImportError, setDirectoryImportError] = useState<string | null>(null);
   const directoryImport = useDirectoryImport({
     projectId: semanticScopeId,
@@ -188,14 +199,21 @@ export function LibraryPanel({ semanticScopeId, templates, onAddTemplate, onAddA
   };
 
   return (
-    <section className="cc-library-panel">
+    <section className="cc-library-panel" data-generation-active={mainTab === 'ai-generate' && !extensionOpen || undefined}>
       <div className="cc-main-tabs">
         {MAIN_TABS.map((tab) => (
-          <button key={tab} onClick={() => { setExtensionOpen(false); setMainTab(tab); }}
-            className={`cc-main-tab${mainTab === tab ? ' selected' : ''}`}>{t(tab)}</button>
+          <button key={tab} ref={tab === 'ai-generate' ? generationTab : undefined}
+            aria-pressed={!extensionOpen && mainTab === tab}
+            onClick={() => { setExtensionOpen(false); setMainTab(tab); if (tab === 'ai-generate') setGenerationOpened(true); }}
+            className={`cc-main-tab${mainTab === tab ? ' selected' : ''}`}>{tab === 'ai-generate' ? t('AI 生成') : t(tab)}</button>
         ))}
       </div>
-      {extensionOpen ? (
+      {generationOpened && (
+        <div style={{ display: mainTab === 'ai-generate' && !extensionOpen ? 'contents' : 'none' }}>
+          <GenerationPanel key={semanticScopeId} projectId={semanticScopeId} assets={assets} offlineAssetIds={offlineAssetIds} />
+        </div>
+      )}
+      {mainTab === 'ai-generate' && !extensionOpen ? null : extensionOpen ? (
         <ExtensionCenter onClose={() => setExtensionOpen(false)} />
       ) : isCaptions ? (
         <CaptionsPanel playerRef={playerRef} fps={fps} items={items} captionTracks={captionTracks} onSetCaptions={onSetCaptions} onUpdateCaptions={onUpdateCaptions} />
