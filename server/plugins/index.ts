@@ -56,6 +56,8 @@ import { agentRunsPlugin } from "../agent-runs/routes.ts";
 import { localMediaPlugin } from "./local-media.ts";
 import { resourcePreviewPlugin } from "./resource-preview.ts";
 import { getKey } from "../keystore.ts";
+import { gflowPlugin } from './gflow.ts';
+import { gflowEnhancePlugin } from './gflow-enhance.ts';
 
 import { installSystemProxy } from '../net.ts';
 import { requestShapeGatePlugin } from './request-shape-gate';
@@ -65,6 +67,8 @@ export function serverPlugins(options: { projectStoreHttp?: boolean } = {}): Plu
   installSystemProxy();
   return [
     requestShapeGatePlugin(),
+    gflowPlugin(),
+    gflowEnhancePlugin(),
     systemFontsPlugin(),
     crossOriginIsolationPlugin(),
     storageLifecyclePlugin(),

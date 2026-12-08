@@ -1,7 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { externalMcpToken } from '../server/editor-auth.ts';
 import { runDesktopMcpRecoverySmoke } from './smoke-mcp-recovery.ts';
-import { runDesktopRendererRecoverySmoke } from './smoke-renderer-recovery.ts';
 
 const RENDER_DRAIN_MS = 500;
 // Under the app's 240s watchdog, over any plausible healthy render (previous
@@ -15,6 +14,28 @@ export async function runDesktopSmokeProbe(
 ): Promise<void> {
   const res = await fetch(`${origin}/api/keys`);
   if (!res.ok) throw new Error(`/api/keys → HTTP ${res.status}`);
+  const gflow = await fetch(`${origin}/api/gflow/status`);
+  if (!gflow.ok) {
+    // gflow is one optional capability. A build without the plugin (404) or a
+    // degraded status route must not fail the whole smoke; only a malformed
+    // 200 response is a real contract failure. Connection failures still throw.
+    console.log(`[smoke] gflow status skipped (HTTP ${gflow.status}); gflow stays disabled`);
+  } else {
+    const gflowStatus = await gflow.json().catch(() => null) as {
+      installed?: unknown; supported?: unknown; configured?: unknown; ready?: unknown;
+    } | null;
+    if (!gflowStatus
+      || typeof gflowStatus.installed !== 'boolean'
+      || typeof gflowStatus.supported !== 'boolean'
+      || typeof gflowStatus.configured !== 'boolean'
+      || typeof gflowStatus.ready !== 'boolean') {
+      throw new Error('/api/gflow/status returned an invalid payload');
+    }
+    if (gflowStatus.ready && gflowStatus.installed !== true) {
+      throw new Error('/api/gflow/status reported ready without an installation');
+    }
+    console.log(`[smoke] gflow status ok (installed: ${gflowStatus.installed ? 'yes' : 'no'}, ready: ${gflowStatus.ready ? 'yes' : 'no'})`);
+  }
   const mcp = await fetch(`${origin}/api/external-mcp/mcp`, {
     method: 'POST',
     headers: {
@@ -114,6 +135,9 @@ export async function runDesktopSmokeProbe(
     await new Promise((resolve) => setTimeout(resolve, RENDER_DRAIN_MS));
   }
   if (process.env.CC_SMOKE_RENDERER_RECOVERY === '1') {
+    // Load Electron-dependent recovery code only when the destructive probe is
+    // requested; this keeps the regular smoke importable without Electron.
+    const { runDesktopRendererRecoverySmoke } = await import('./smoke-renderer-recovery.ts');
     await runDesktopRendererRecoverySmoke(win);
   }
 }
