@@ -1,3 +1,4 @@
+import { itSettingsModels } from './settingsModels';
 import { itSettingsStorage } from './settingsStorage';
 
 const overrides: Record<string, string> = {
@@ -84,30 +85,6 @@ const overrides: Record<string, string> = {
   'API Key（可选，仅提升限流）': 'API key (opzionale, aumenta solo i limiti di frequenza)',
   '免账号、免 API Key 的网页检索与阅读：web_search 返回标题、URL 和摘要，web_browser 返回页面 Markdown。在「搜索 / 网页阅读」中选择 Keenable 后，无需填 Key 即可用；匿名接口按 IP 限流（每秒 10 次、每小时 1000 次）。可选填 Keenable API Key 仅用于提升限流，不填也能用。截图、页面动作、结构化提取、其它格式与站点映射/爬取/批量抓取始终走 Firecrawl。':
     'Ricerca web e lettura pagine senza account e senza API key: web_search restituisce titoli, URL e frammenti, web_browser restituisce la pagina in Markdown. Scegli Keenable in «Ricerca / lettura pagine» e funziona senza chiave; gli endpoint anonimi sono limitati per IP (10 al secondo, 1.000 all’ora). Una API key Keenable è opzionale e aumenta solo questi limiti. Screenshot, azioni sulla pagina, estrazione strutturata, altri formati e mappatura / crawling / scraping in batch passano sempre da Firecrawl.',
-
-  '默认厂商': 'Provider predefinito',
-  '接口格式': 'Formato API',
-  'Responses API（推荐）': 'Responses API (consigliata)',
-  'Chat Completions API': 'Chat Completions API',
-  '模型厂商': 'Provider modello',
-  '模型': 'Modello',
-  '上下文窗口（tokens）': 'Finestra contesto (token)',
-  '最大输入（tokens）': 'Input massimo (token)',
-  '最大输出（tokens）': 'Output massimo (token)',
-  '模型能力': 'Capacita modello',
-  '工具调用': 'Chiamata strumenti',
-  '图片输入': 'Input immagini',
-  '推理能力': 'Ragionamento',
-  '继承模型目录': 'Usa catalogo modelli',
-  '支持': 'Supportato',
-  '不支持': 'Non supportato',
-  '清除覆盖': 'Rimuovi override',
-  '留空会使用内置模型目录；未知模型使用保守回退值。': 'Lascia vuoto per usare il catalogo integrato. I modelli sconosciuti usano valori di fallback prudenti.',
-  '模型默认': 'Predefinito del modello',
-  '模型默认（{name}）': 'Predefinito del modello ({name})',
-  '默认（{name}）': 'Predefinito ({name})',
-  '默认 {name}': 'Predefinito {name}',
-  '默认': 'Predefinito',
 
   '每次询问（默认）': 'Chiedi ogni volta (predefinito)',
   '{name}（未配置）': '{name} (non configurato)',
@@ -480,23 +457,6 @@ const overrides: Record<string, string> = {
   '该模型将于 {date} 停用': 'Questo modello verrà disattivato il {date}',
   'PIOMO · 内置聊天': 'PIOMO · Chat integrata',
   '在内置聊天中直接运行本机 PIOMO（omo / senpi CLI），通过本轮私有的 MCP 连接驱动时间线、剪辑与字幕工具；无需手动配置外部 MCP 客户端。请先在终端完成 PIOMO 登录并确认 CLI 可用。': 'Esegui PIOMO locale (CLI omo / senpi) direttamente dalla chat integrata. Una connessione MCP privata per ogni turno pilota la timeline, i clip e i sottotitoli, senza configurare manualmente un client MCP esterno. Accedi prima a PIOMO nel terminale e verifica che la CLI funzioni.',
-  'PIOMO 模型': 'Modello PIOMO',
-  'PIOMO 默认模型': 'Modello PIOMO predefinito',
-  '从 PIOMO 模型列表中选择，或手动填写 provider/model（例如 opencode/deepseek-v4-flash）。留空使用 CLI 的默认模型。': 'Scegli un modello dall’elenco PIOMO o inserisci provider/model manualmente (per esempio opencode/deepseek-v4-flash). Lascia vuoto per usare il modello predefinito della CLI.',
-  'PIOMO CLI 路径': 'Percorso della CLI PIOMO',
-  '自动检测（omo / senpi）': 'Rilevamento automatico (omo / senpi)',
-  '可选。填写 omo.cmd / senpi 的完整路径；留空时从 PATH 与常见安装位置自动检测。': 'Facoltativo. Inserisci il percorso completo di omo.cmd / senpi; se vuoto, la ricerca avviene in PATH e nelle posizioni di installazione comuni.',
-  'CLI 已就绪': 'CLI pronta',
-  '未检测到 PIOMO CLI': 'CLI PIOMO non trovata',
-  '正在读取…': 'Lettura in corso…',
-  '重新检测并读取模型': 'Rileva di nuovo e carica i modelli',
-  '订阅服务 / 提供商': 'Servizio / provider',
-  '搜索模型': 'Cerca modelli',
-  '显示全部提供商': 'Mostra tutti i provider',
-  '上下文 {value}': 'Contesto {value}',
-  '最大输出 {value}': 'Output massimo {value}',
-  '思考': 'Ragionamento',
-  'CLI 已就绪：请在下方选择订阅服务、模型与推理强度，或直接使用默认设置开始聊天。': 'CLI pronta: scegli servizio, modello e intensità di ragionamento qui sotto, oppure inizia subito con i valori predefiniti.',
   '画面语义轻量包': 'Semantica visiva Lite',
   '中文 / English / Italiano / Русский / Português': 'Cinese / Inglese / Italiano / Russo / Portoghese',
   '约 176MB': 'circa 176 MB',
@@ -507,6 +467,7 @@ const overrides: Record<string, string> = {
   '无法读取 PIOMO 模型，请稍后重试。': 'Impossibile leggere i modelli PIOMO. Riprova più tardi.',
   '服务端运行仅支持已配置的 API / Codex / Copilot / Claude Code / PIOMO 模型。': 'Le esecuzioni lato server supportano solo modelli API / Codex / Copilot / Claude Code / PIOMO configurati.',
   '建议改用 {model}': 'Usa {model} invece',
+  ...itSettingsModels,
   ...itSettingsStorage,
 };
 
