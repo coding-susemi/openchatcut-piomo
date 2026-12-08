@@ -1,7 +1,7 @@
 import { startUiLocaleSync } from '../i18n/localeSync';
 import { t } from '../i18n/locale';
 import { useCallback, useEffect, useState } from 'react';
-import { applyLiveCaps, applyLiveKeyStatus, applyLiveModels, applyLocalTranscriptionReady } from '../agent/capabilities';
+import { applyGflowReady, applyLiveCaps, applyLiveKeyStatus, applyLiveModels, applyLocalTranscriptionReady, gflowReadyFromStatus } from '../agent/capabilities';
 import { fetchCodexModels, fetchCodexStatus } from '../agent/codex/client';
 import { fetchCopilotModels, fetchCopilotStatus } from '../agent/copilot/client';
 import { fetchClaudeCodeModels, fetchClaudeCodeStatus } from '../agent/claude-code/client';
@@ -120,6 +120,24 @@ async function syncPiomoBackend(isActive: () => boolean, savedModel?: string): P
   }
 }
 
+/**
+ * gflow readiness is a verified server fact (installed + supported + live model
+ * catalog + credits), not a saved key. It is probed detached so slow CLI reads
+ * never delay app startup; any failure/malformed payload fails closed.
+ */
+async function syncGflowReadiness(isActive: () => boolean): Promise<void> {
+  try {
+    const response = await fetch('/api/gflow/status', {
+      cache: 'no-store', signal: AbortSignal.timeout(5_000),
+    });
+    if (!isActive()) return;
+    const status = response.ok ? await response.json().catch(() => null) : null;
+    applyGflowReady(gflowReadyFromStatus(status));
+  } catch {
+    if (isActive()) applyGflowReady(false);
+  }
+}
+
 export async function syncAgentBackends(isActive: () => boolean): Promise<void> {
   const [keyResult, codexResult, localAsrResult] = await Promise.allSettled([
     fetch('/api/keys').then(async (response): Promise<LiveAgentStatus> => {
@@ -161,6 +179,8 @@ export async function syncAgentBackends(isActive: () => boolean): Promise<void> 
   // PIOMO is also detected without a saved model: an installed CLI must appear
   // in the composer even before the user opens its settings page.
   void syncPiomoBackend(isActive, savedPiomoModel);
+  // The local paid Flow CLI lights its vendor rows only after verified readiness.
+  void syncGflowReadiness(isActive);
   if (codexResult.status !== 'fulfilled') return;
   const modelResult = codexResult.value.installed && codexResult.value.account?.type !== 'apiKey'
     ? await fetchCodexModels().catch(() => null)

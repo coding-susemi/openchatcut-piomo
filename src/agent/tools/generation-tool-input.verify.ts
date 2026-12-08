@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildSubmitImageArgs, buildSubmitMusicArgs, buildSubmitSoundArgs, buildSubmitVideoArgs, buildSubmitVoiceArgs, shouldAddImageToTimeline } from './generate-tool-input';
+import { GENERATE_TOOL_SCHEMAS } from './generate-schemas';
 
 assert.equal(shouldAddImageToTimeline({}), true);
 assert.equal(shouldAddImageToTimeline({ addToTimeline: false }), false);
@@ -284,4 +285,59 @@ assert.deepEqual(agnesVideoInput.refImages, ['img-1']);
 assert.deepEqual(agnesVideoInput.refAudios, ['aud-1']);
 assert.equal(agnesVideoInput.refVideos, undefined, 'Agnes video drops unsupported video references');
 assert.equal(agnesVideoInput.generateAudio, undefined, 'Agnes video drops Seedance audio controls');
+
+// ── gflow: paid local CLI aliases, queued image, mandatory video credit cap ──
+const gflowImageInput = buildSubmitImageArgs({
+  model: 'gflow', gflowModel: 'nano2', prompt: 'wide still', name: 'still',
+  aspectRatio: '9:16', addToTimeline: true, count: 1,
+});
+assert.equal(gflowImageInput.model, 'gflow');
+assert.equal(gflowImageInput.gflowModel, 'nano2');
+assert.equal(gflowImageInput.aspectRatio, '9:16');
+assert.equal(gflowImageInput.count, 1);
+assert.throws(() => buildSubmitImageArgs({ model: 'gflow', prompt: 'x', name: 'x', referenceAssetIds: ['img-1'] }),
+  /text-to-image/, 'gflow image rejects references like the server validator');
+assert.throws(() => buildSubmitImageArgs({ model: 'gflow', prompt: 'x', name: 'x', aspectRatio: '21:9' }),
+  /aspectRatio/, 'gflow image accepts only server image aspects');
+assert.throws(() => buildSubmitImageArgs({ model: 'gflow', prompt: 'x', name: 'x', count: 2 }),
+  /exactly one/, 'gflow always generates one image');
+
+const gflowVideoInput = buildSubmitVideoArgs({
+  model: 'gflow', gflowModel: 'veo-lite', gflowMode: 'i2v', prompt: 'slow drift',
+  durationSeconds: 8, ratio: '9:16', firstFrame: 'asset-frame', maxCredits: 12,
+});
+assert.equal(gflowVideoInput.model, 'gflow');
+assert.equal(gflowVideoInput.gflowModel, 'veo-lite');
+assert.equal(gflowVideoInput.gflowMode, 'i2v');
+assert.equal(gflowVideoInput.maxCredits, 12);
+assert.equal(gflowVideoInput.durationSeconds, 8);
+assert.equal(gflowVideoInput.ratio, '9:16');
+assert.equal(gflowVideoInput.firstFrame, 'asset-frame');
+assert.throws(() => buildSubmitVideoArgs({ model: 'gflow', prompt: 'x', durationSeconds: 8, ratio: '16:9' }),
+  /maxCredits is required/, 'missing gflow maxCredits must throw');
+assert.throws(() => buildSubmitVideoArgs({ model: 'gflow', prompt: 'x', durationSeconds: 8, ratio: '16:9', maxCredits: 0 }),
+  /maxCredits/, 'zero gflow maxCredits must throw');
+assert.throws(() => buildSubmitVideoArgs({ model: 'gflow', prompt: 'x', durationSeconds: '8', ratio: '16:9', maxCredits: 5 }),
+  /durationSeconds/, 'gflow duration must be a whole number of seconds');
+assert.throws(() => buildSubmitVideoArgs({ model: 'gflow', prompt: 'x', durationSeconds: 8, ratio: '1:1', maxCredits: 5 }),
+  /ratio/, 'gflow accepts 16:9 or 9:16 only');
+assert.throws(() => buildSubmitVideoArgs({ model: 'gflow', prompt: 'x', durationSeconds: 8, ratio: '16:9', maxCredits: 5, refVideos: ['clip'] }),
+  /video or audio references/, 'gflow rejects unsupported reference types');
+
+const imageSchema = GENERATE_TOOL_SCHEMAS.find((tool) => tool.name === 'submit_image');
+const imageModelSchema = imageSchema?.input_schema.properties?.model as { enum?: string[] } | undefined;
+const imageGflowSchema = imageSchema?.input_schema.properties?.gflowModel as { enum?: string[] } | undefined;
+assert.ok(imageModelSchema?.enum?.includes('gflow'), 'submit_image schema advertises model=gflow');
+assert.deepEqual(imageGflowSchema?.enum, ['nano2', 'nano-pro', 'nano2-lite', 'image4']);
+const videoSchema = GENERATE_TOOL_SCHEMAS.find((tool) => tool.name === 'submit_video');
+const videoModelSchema = videoSchema?.input_schema.properties?.model as { enum?: string[] } | undefined;
+const videoGflowSchema = videoSchema?.input_schema.properties?.gflowModel as { enum?: string[] } | undefined;
+const videoCreditsSchema = videoSchema?.input_schema.properties?.maxCredits as { type?: string; minimum?: number } | undefined;
+assert.ok(videoModelSchema?.enum?.includes('gflow'), 'submit_video schema advertises model=gflow');
+assert.deepEqual(videoGflowSchema?.enum, ['omni-1.2-flash', 'veo-lite', 'veo-lite-lp']);
+assert.equal(videoCreditsSchema?.type, 'integer');
+assert.equal(videoCreditsSchema?.minimum, 1, 'gflow video schema requires a positive maxCredits');
+const rerunSchema = GENERATE_TOOL_SCHEMAS.find((tool) => tool.name === 'rerun_generation');
+assert.ok((rerunSchema?.input_schema.properties?.confirmSpend as { type?: string } | undefined)?.type === 'boolean',
+  'rerun_generation advertises the gflow spend confirmation');
 console.log('generation-tool-input.verify: ok');

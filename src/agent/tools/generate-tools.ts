@@ -4,7 +4,7 @@ import { findAssetByReference } from '../../generate/asset-reference';
 import { reserveGenerationOperation } from '../../persist/jobRegistryStore';
 import type { AgentContext } from '../context';
 import { executeGenerateCommand } from './generate-tool-handlers';
-import type { GenerateArgs } from './generate-tool-input';
+import { buildSubmitImageArgs, buildSubmitVideoArgs, type GenerateArgs } from './generate-tool-input';
 import { GENERATE_TOOL_SCHEMAS } from './generate-schemas';
 
 const IDEMPOTENT_GENERATION_TOOLS: Record<string, true> = {
@@ -14,8 +14,9 @@ const IDEMPOTENT_GENERATION_TOOLS: Record<string, true> = {
   submit_music: true,
   submit_video: true,
 };
-type DurableGenerationTool = 'submit_music' | 'submit_sound' | 'submit_video';
+type DurableGenerationTool = 'submit_image' | 'submit_music' | 'submit_sound' | 'submit_video';
 const DURABLE_GENERATION_TOOLS: Partial<Record<string, DurableGenerationTool>> = {
+  submit_image: 'submit_image',
   submit_music: 'submit_music',
   submit_sound: 'submit_sound',
   submit_video: 'submit_video',
@@ -106,8 +107,13 @@ function publicSemanticGenerationArgs(name: string, args: GenerateArgs): Generat
   const publicFields = PUBLIC_GENERATION_FIELDS[name];
   if (!publicFields) return {};
   const referenceFields = GENERATION_REFERENCE_FIELDS[name] ?? [];
+  // gflow images are queued and cannot write the timeline, so the Agent's
+  // addToTimeline hint must not split an otherwise identical request into a
+  // second paid operation. Normalize it out before fingerprinting.
+  const gflowImage = name === 'submit_image' && args.model === 'gflow';
   const semanticArgs: GenerateArgs = {};
   for (const field of publicFields) {
+    if (gflowImage && field === 'addToTimeline') continue;
     if (!Object.prototype.hasOwnProperty.call(args, field)) continue;
     const value = args[field];
     const referenceField = referenceFields.find((candidate) => candidate.name === field);
@@ -273,6 +279,21 @@ function providerAccepted(result: unknown): result is Record<string, unknown> {
   return shaped.ok === true || shaped.status === 'accepted' || shaped.status === 'queued' || shaped.status === 'success' || shaped.status === 'succeeded';
 }
 
+/**
+ * Paid durable submissions must not leave a 'submitting' operation behind when
+ * their arguments are already invalid. Validate with the same pure builders the
+ * handler uses, before reserveGenerationOperation touches the registry.
+ */
+function durableGenerationValidation(name: string, args: GenerateArgs): { error: string } | undefined {
+  try {
+    if (name === 'submit_image' && args.model === 'gflow') buildSubmitImageArgs(args);
+    else if (name === 'submit_video' && args.model === 'gflow') buildSubmitVideoArgs(args);
+    return undefined;
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 async function executeIdempotentGeneration(
   name: string,
   args: GenerateArgs,
@@ -297,9 +318,13 @@ async function executeIdempotentGeneration(
     }
     if (accepted) acceptedSubmissions.delete(key);
     let executionArgs = args;
+    // Only gflow's image path is queued/durable; synchronous image providers keep
+    // their existing non-durable behavior. Sonilo SFX are async, ElevenLabs not.
     const durableTool = name === 'submit_sound' && args.provider !== 'sonilo'
       ? undefined
-      : DURABLE_GENERATION_TOOLS[name];
+      : name === 'submit_image' && args.model !== 'gflow'
+        ? undefined
+        : DURABLE_GENERATION_TOOLS[name];
     if (durableTool) {
       const projectId = ctx.getProjectId?.();
       if (!projectId) {
@@ -308,6 +333,8 @@ async function executeIdempotentGeneration(
           code: 'generation_project_required',
         };
       }
+      const invalid = durableGenerationValidation(name, args);
+      if (invalid) return invalid;
       const reservation = await reserveGenerationOperation({
         projectId,
         idempotencyKey: key,

@@ -1176,9 +1176,20 @@
               "byteplus",
               "grok-imagine",
               "agnes-image",
-              "fal"
+              "fal",
+              "gflow"
             ],
-            "description": "Use the model named in capabilities. gpt-image-2 only when that vendor is the configured default; nano-banana is best for reference-heavy work; image-01 is MiniMax (at most 9 outputs; one subject reference when R2 is configured); wavespeed is WaveSpeed AI (fast generic image models, no references); byteplus is BytePlus ModelArk Seedream (no references yet); grok-imagine is xAI Grok Imagine (text-to-image only, no references, at most 4 outputs, 1K/2K); agnes-image is Agnes Image (text or up to 8 reference images, 1K/2K/3K/4K, at most 4 outputs, no custom width/height or GPT options)."
+            "description": "Use the model named in capabilities. gpt-image-2 only when that vendor is the configured default; nano-banana is best for reference-heavy work; image-01 is MiniMax (at most 9 outputs; one subject reference when R2 is configured); wavespeed is WaveSpeed AI (fast generic image models, no references); byteplus is BytePlus ModelArk Seedream (no references yet); grok-imagine is xAI Grok Imagine (text-to-image only, no references, at most 4 outputs, 1K/2K); agnes-image is Agnes Image (text or up to 8 reference images, 1K/2K/3K/4K, at most 4 outputs, no custom width/height or GPT options); gflow is the local Google Flow CLI (paid, queued; text-to-image only, exactly one image, gflowModel selects nano2/nano-pro/nano2-lite/image4, aspects 16:9/9:16/1:1/4:3/3:4)."
+          },
+          "gflowModel": {
+            "type": "string",
+            "enum": [
+              "nano2",
+              "nano-pro",
+              "nano2-lite",
+              "image4"
+            ],
+            "description": "With model=gflow, select the Flow image model; omitted uses the live gflow default. nano2/nano-pro are the high-quality tiers; nano2-lite is faster; image4 is the newest catalog alias."
           },
           "falModel": {
             "type": "string",
@@ -1205,7 +1216,7 @@
           },
           "addToTimeline": {
             "type": "boolean",
-            "description": "Defaults to true. Set false when the user asks to keep the result in the media pool/library only or says not to modify the timeline."
+            "description": "Defaults to true. Set false when the user asks to keep the result in the media pool/library only or says not to modify the timeline. Ignored for model=gflow: queued gflow images are added to the media pool only and never placed on the timeline."
           },
           "aspectRatio": {
             "type": "string",
@@ -1226,7 +1237,7 @@
               "8:1",
               "1:8"
             ],
-            "description": "Native providers default to 16:9; Fal uses its selected model default. Fal-only ratios require a supporting model. Do not send width/height with aspectRatio."
+            "description": "Native providers default to 16:9; Fal uses its selected model default. Fal-only ratios require a supporting model. Do not send width/height with aspectRatio. gflow accepts 16:9, 9:16, 1:1, 4:3, or 3:4 and defaults to 16:9."
           },
           "imageSize": {
             "type": "string",
@@ -1267,7 +1278,7 @@
               "type": "string"
             },
             "maxItems": 16,
-            "description": "Project image asset IDs. Limits: GPT 16, Gemini 14, MiniMax 1 subject reference (MiniMax needs configured R2), Agnes 8."
+            "description": "Project image asset IDs. Limits: GPT 16, Gemini 14, MiniMax 1 subject reference (MiniMax needs configured R2), Agnes 8. gflow is text-to-image only and rejects references."
           },
           "maskAssetId": {
             "type": "string",
@@ -1277,7 +1288,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 10,
-            "description": "Number of images; defaults to 1. image-01 max 9. agnes-image and grok-imagine max 4."
+            "description": "Number of images; defaults to 1. image-01 max 9. agnes-image and grok-imagine max 4. gflow always generates exactly 1."
           },
           "background": {
             "type": "string",
@@ -1943,9 +1954,10 @@
               "ofox",
               "agnes-video",
               "fal",
-              "gemini-omni"
+              "gemini-omni",
+              "gflow"
             ],
-            "description": "Use the model named in capabilities. hailuo is MiniMax: 6 or 10s; firstFrame optional; lastFrame allowed with firstFrame; no multi-ref or multi-shot. 1080p is 6s only. byteplus is BytePlus ModelArk Seedance — same request shape/limits as seedance2. grok-imagine-video is xAI Grok Imagine: text-to-video only, 1–15s, audio track included, no references/frames. ofox is the OFox multi-model gateway (Seedance/Wan and more behind one key): 2–30s with per-model limits enforced by the API; supports firstFrame (and optional lastFrame), or up to 9 refImages (frames and refImages are mutually exclusive); no refVideos/refAudios yet. agnes-video is Agnes Video 2.5 Flash: 4–12s (default 5), 720p only; text, first and/or last frame, or up to 5 refImages plus 3 refAudios. Frames and references are mutually exclusive. No refVideos. gemini-omni is Google Gemini Omni Flash (GEMINI_API_KEY): text, firstFrame, firstFrame+lastFrame, or up to 6 refImages (frames and refImages are mutually exclusive); 16:9 or 9:16; 360p/720p/1080p/4k; 3–15s, 3–10s with firstFrame+lastFrame."
+            "description": "Use the model named in capabilities. hailuo is MiniMax: 6 or 10s; firstFrame optional; lastFrame allowed with firstFrame; no multi-ref or multi-shot. 1080p is 6s only. byteplus is BytePlus ModelArk Seedance — same request shape/limits as seedance2. grok-imagine-video is xAI Grok Imagine: text-to-video only, 1–15s, audio track included, no references/frames. ofox is the OFox multi-model gateway (Seedance/Wan and more behind one key): 2–30s with per-model limits enforced by the API; supports firstFrame (and optional lastFrame), or up to 9 refImages (frames and refImages are mutually exclusive); no refVideos/refAudios yet. agnes-video is Agnes Video 2.5 Flash: 4–12s (default 5), 720p only; text, first and/or last frame, or up to 5 refImages plus 3 refAudios. Frames and references are mutually exclusive. No refVideos. gemini-omni is Google Gemini Omni Flash (GEMINI_API_KEY): text, firstFrame, firstFrame+lastFrame, or up to 6 refImages (frames and refImages are mutually exclusive); 16:9 or 9:16; 360p/720p/1080p/4k; 3–15s, 3–10s with firstFrame+lastFrame. gflow is the local Google Flow CLI: paid and queued, needs gflowModel and a positive maxCredits, integer seconds (omni-1.2-flash 3–15 with an end-frame capped at 10s; veo-lite/veo-lite-lp 4/6/8), 16:9 or 9:16, t2v/i2v/r2v via gflowMode, and either frame anchors or refImages (never both); no refVideos/refAudios."
           },
           "falModel": {
             "type": "string",
@@ -1964,6 +1976,29 @@
             ],
             "description": "With model=fal, select a curated Fal video model; omitted uses the saved Fal video default. seedance-2.5: Seedance 2.5 — audio toggle supported, resolutions 480p/720p, durations 4–30s, up to 30 image refs, up to 10 video refs, up to 10 audio refs, first frame/last frame/reference mode, default 720p/5s/auto; seedance-2.0: Seedance 2.0 — audio toggle supported, resolutions 480p/720p/1080p/4k, durations 4–15s, up to 9 image refs, up to 3 video refs, up to 3 audio refs, first frame/last frame/reference mode, default 720p/5s/auto; kling-v3-standard: Kling 3.0 Standard — audio toggle supported, resolutions 720p, durations 3–15s, first frame/last frame, default 720p/5s/16:9; kling-v3-pro: Kling 3.0 Pro — audio toggle supported, resolutions 1080p, durations 3–15s, first frame/last frame, default 1080p/5s/16:9; kling-o3-standard: Kling O3 Standard — audio toggle supported, resolutions 720p, durations 3–15s, up to 4 image refs, reference mode, default 720p/5s/16:9; kling-o3-pro: Kling O3 Pro — audio toggle supported, resolutions 1080p, durations 3–15s, up to 4 image refs, reference mode, default 1080p/5s/16:9; veo-3.1: Veo 3.1 — audio toggle supported, resolutions 720p/1080p/4k, durations 4/6/8s, first frame, default 720p/8s/16:9; veo-3.1-fast: Veo 3.1 Fast — audio toggle supported, resolutions 720p/1080p/4k, durations 4/6/8s, first frame, default 720p/8s/16:9; wan-3.0: Wan 3.0 — audio toggle supported, resolutions 480p/720p/1080p, durations 5/10s, first frame/last frame, default 1080p/5s/adaptive; minimax-h3-max: MiniMax H3 Max — no audio toggle, resolutions 480p/768p/1080p, durations 5–15s, up to 9 image refs, up to 3 video refs, up to 3 audio refs, reference mode, default 768p/5s/16:9; pixverse-v6: PixVerse V6 — audio toggle supported, resolutions 360p/540p/720p/1080p, durations 1–15s, first frame, default 720p/5s/16:9. Omit duration/resolution to use model defaults."
           },
+          "gflowModel": {
+            "type": "string",
+            "enum": [
+              "omni-1.2-flash",
+              "veo-lite",
+              "veo-lite-lp"
+            ],
+            "description": "With model=gflow, select the Flow video model; omitted uses the live gflow default. omni-1.2-flash supports 3–15s; veo-lite and veo-lite-lp support 4/6/8s. The live CLI catalog revalidates availability, duration, and reference capping before spend."
+          },
+          "gflowMode": {
+            "type": "string",
+            "enum": [
+              "t2v",
+              "i2v",
+              "r2v"
+            ],
+            "description": "gflow only. t2v = text-to-video, i2v = firstFrame (and optional lastFrame) anchors, r2v = refImages. Omit to infer from firstFrame/refImages; frames and refImages must never be combined."
+          },
+          "maxCredits": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Required when model=gflow and must be a positive integer. Hard Flow credit cap for this video submission; the server additionally clamps to GFLOW_MAX_CREDITS and the live balance."
+          },
           "prompt": {
             "type": "string",
             "description": "Required for normal generation and Kling intelligence; omit for Kling customize."
@@ -1980,11 +2015,11 @@
                 "type": "string"
               }
             ],
-            "description": "For Fal, see falModel limits and omit to use model default. Native providers: integer seconds, 2–15 for Seedance, 3–15 for Kling, exactly 6 or 10 for Hailuo (Hailuo 1080p → 6 only), 1–15 for grok-imagine-video, 2–30 for ofox (per-model limits enforced by the API), 4–12 for agnes-video (default 5), 3–15 for gemini-omni (3–10 with firstFrame+lastFrame; omit for the 10s default)."
+            "description": "For Fal, see falModel limits and omit to use model default. Native providers: integer seconds, 2–15 for Seedance, 3–15 for Kling, exactly 6 or 10 for Hailuo (Hailuo 1080p → 6 only), 1–15 for grok-imagine-video, 2–30 for ofox (per-model limits enforced by the API), 4–12 for agnes-video (default 5), 3–15 for gemini-omni (3–10 with firstFrame+lastFrame; omit for the 10s default); gflow is a positive whole number of seconds (omni-1.2-flash 3–15, veo-lite/veo-lite-lp 4/6/8)."
           },
           "ratio": {
             "type": "string",
-            "description": "Seedance: 16:9, 4:3, 1:1, 3:4, 9:16, 21:9, adaptive. Kling: 16:9, 9:16, 1:1. grok-imagine-video: 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3. ofox: 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, 21:9, 9:21. agnes-video: 16:9, 9:16, 1:1, 4:3, 3:4, 21:9. gemini-omni: 16:9, 9:16. Do not send for hailuo."
+            "description": "Seedance: 16:9, 4:3, 1:1, 3:4, 9:16, 21:9, adaptive. Kling: 16:9, 9:16, 1:1. grok-imagine-video: 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3. ofox: 16:9, 9:16, 1:1, 4:3, 3:4, 3:2, 2:3, 21:9, 9:21. agnes-video: 16:9, 9:16, 1:1, 4:3, 3:4, 21:9. gemini-omni: 16:9, 9:16. gflow: 16:9 or 9:16. Do not send for hailuo."
           },
           "resolution": {
             "type": "string",
@@ -2010,29 +2045,32 @@
           },
           "firstFrame": {
             "type": "string",
-            "description": "Project image asset ID, asset:// ID, short unique ID prefix, or same-project asset path."
+            "description": "Project image asset ID, asset:// ID, short unique ID prefix, or same-project asset path. gflow: i2v anchor (implies gflowMode=i2v); keep refImages empty when using frames."
           },
           "lastFrame": {
             "type": "string",
-            "description": "Project image asset reference; requires firstFrame. Supported on seedance2, kling, hailuo, ofox, and gemini-omni (not with multi-ref on seedance2/ofox/gemini-omni)."
+            "description": "Project image asset reference; requires firstFrame. Supported on seedance2, kling, hailuo, ofox, and gemini-omni (not with multi-ref on seedance2/ofox/gemini-omni). gflow: end-frame anchor, requires firstFrame and durationSeconds ≤ 10."
           },
           "refImages": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "Project image asset IDs. gflow: r2v references, mutually exclusive with firstFrame/lastFrame and capped by the live model refCap."
           },
           "refVideos": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "gflow does not accept video references."
           },
           "refAudios": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "gflow does not accept audio references."
           },
           "refVideoMode": {
             "type": "string",
@@ -2131,7 +2169,7 @@
     },
     {
       "name": "track_progress",
-      "description": "Inspect or wait for asynchronous generation jobs returned by Sonilo submit_sound, submit_music, and submit_video. Successful results are added to the project media pool exactly once. For target=transcription, poll automatic ingest-time ASR readiness by assetIds instead of jobIds; a succeeded asset then carries a word-level transcript that clips inherit. target=upload checks whether each asset's media file is reachable (blob placeholders report running until relinked to /media/uploads); target=visual-analysis polls contact-sheet warm / frame-readiness jobs (enqueue on ingest; use view_asset_frames / view_timeline_frames for actual vision).",
+      "description": "Inspect or wait for asynchronous generation jobs returned by Sonilo submit_sound, submit_music, submit_video, and queued gflow submit_image/submit_video. Successful results are added to the originating project media pool exactly once. For target=transcription, poll automatic ingest-time ASR readiness by assetIds instead of jobIds; a succeeded asset then carries a word-level transcript that clips inherit. target=upload checks whether each asset's media file is reachable (blob placeholders report running until relinked to /media/uploads); target=visual-analysis polls contact-sheet warm / frame-readiness jobs (enqueue on ingest; use view_asset_frames / view_timeline_frames for actual vision).",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2178,7 +2216,7 @@
     },
     {
       "name": "rerun_generation",
-      "description": "Explicitly rerun one previously tracked generation operation with its complete original submit args. Exact operation/job IDs win; a prefix is accepted only when unique. Legacy summary-only rows and ambiguous prefixes are rejected before any provider call.",
+      "description": "Explicitly rerun one previously tracked generation operation with its complete original submit args. Exact operation/job IDs win; a prefix is accepted only when unique. Legacy summary-only rows and ambiguous prefixes are rejected before any provider call. gflow operations can spend Flow credits: pass confirmSpend:true only after the user explicitly confirms the rerun.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2186,6 +2224,10 @@
             "type": "string",
             "minLength": 1,
             "description": "Exact operation/job ID or a unique prefix. Ambiguous prefixes are rejected with distinguishable candidate IDs."
+          },
+          "confirmSpend": {
+            "type": "boolean",
+            "description": "Required true for gflow reruns. Only pass after the user explicitly confirms the Flow credit spend; an unconfirmed gflow rerun fails before any CLI/provider call."
           }
         },
         "required": [

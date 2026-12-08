@@ -9,6 +9,7 @@ import { isolateVerifyHome } from '../../shared/verify-home';
 import type { AgentContext } from '../agent/context';
 import { getVisualAnalysisJob, waitForVisualAnalysisJobs } from '../agent/progress/visual-analysis-jobs';
 import { executeGenerateCommand } from '../agent/tools/generate-tool-handlers';
+import { execGenerateTool, resetGenerationIdempotencyMemory } from '../agent/tools/generate-tools';
 import type { MediaAsset, TimelineState } from '../editor/types';
 import { importCompletedGenerationAssets, pollProjectGenerationJobs, type GenerationImportTarget } from '../generate/projectImport';
 import { createGenerationResumeWake, reconcileProjectGenerationJobs } from '../generate/projectGenerationResume';
@@ -108,13 +109,31 @@ try {
   assert.ok(address && typeof address !== 'string');
   let receiptPolls = 0;
   let wrongScopePolls = 0;
+  let gflowImageCalls = 0;
+  let gflowVideoCalls = 0;
+  let syntheticReport: Record<string, unknown> | null = null;
   globalThis.fetch = async (input, init) => {
     if (input === '/generate/progress') {
       const body = JSON.parse(String(init?.body)) as { projectId: string; jobIds: string[] };
+      if (syntheticReport && body.jobIds.includes(String(syntheticReport.jobId))) {
+        return Response.json({ reports: [syntheticReport] });
+      }
       if (body.jobIds.includes(legacyOperationId)) return Response.json({ reports: [legacyReport] });
       receiptPolls++;
       if (body.projectId === projectB) wrongScopePolls++;
       return nativeFetch(`http://127.0.0.1:${address.port}${input}`, init);
+    }
+    if (input === '/generate/image') {
+      gflowImageCalls++;
+      const body = JSON.parse(String(init?.body)) as { operationId: string };
+      return Response.json({ operationId: body.operationId, jobId: body.operationId, status: 'queued' }, { status: 202 });
+    }
+    if (input === '/generate/video') {
+      gflowVideoCalls++;
+      const body = JSON.parse(String(init?.body)) as { operationId: string };
+      return Response.json({
+        operationId: body.operationId, jobId: body.operationId, status: 'queued', provider: 'gflow', acceptedAt: Date.now(),
+      }, { status: 202 });
     }
     if (input === '/media/uploads/fixture.png') return new Response(null, { status: 206, headers: { 'Content-Type': 'image/png' } });
     return assert.fail(`Unexpected network/paid request: ${String(input)}`);
@@ -231,6 +250,139 @@ try {
   assert.ok(await readFile(join(uploads, 'fixture.png')));
   console.log('PASS SQLite-only receipt after 92 min; concurrent Agent+Editor addAsset=1, timeline writes=0');
   console.log('PASS one completed activity row; no ingestion acknowledgement before saved asset snapshot; replay writes=0; paid POSTs=0');
+
+  // ── todo 11: queued gflow image durability, ignored timeline flag, spend-gated rerun ──
+  resetGenerationIdempotencyMemory();
+  const contextFor = (projectId: string, target: GenerationImportTarget) => ({
+    commands: target.commands, getState: target.getState,
+    getProjectId: () => projectId, generationImportTarget: target,
+  }) as unknown as AgentContext;
+  const gflowAgent = makeTarget();
+  const gflowCtx = contextFor(projectA, gflowAgent.target);
+  const imageArgs = {
+    model: 'gflow', gflowModel: 'nano2', prompt: 'wide still', name: 'Gflow still',
+    aspectRatio: '9:16', addToTimeline: true,
+  };
+  const imagePostsBefore = gflowImageCalls;
+  const imageSubmission = await execGenerateTool('submit_image', imageArgs, gflowCtx) as {
+    operationId: string; jobId: string; status: string; addedTo: string; timelineSkipped?: string;
+  };
+  assert.equal(imageSubmission.status, 'queued');
+  assert.equal(imageSubmission.addedTo, 'media-pool');
+  assert.ok(imageSubmission.timelineSkipped, 'addToTimeline:true is reported as ignored, not silently obeyed');
+  assert.equal(gflowImageCalls - imagePostsBefore, 1, 'one queued gflow image POST');
+  assert.equal(gflowAgent.writes.length, 0, 'a queued image adds no asset before completion');
+  assert.deepEqual(gflowAgent.state.items, [{ id: 'unchanged-timeline-item' }], 'gflow image never writes the timeline');
+  const trackedImage = (await listTrackedJobs(projectA))
+    .find(job => job.operationId === imageSubmission.operationId);
+  assert.equal(trackedImage?.toolName, 'submit_image');
+  assert.equal(trackedImage?.model, 'gflow');
+  assert.equal(trackedImage?.submitArgs?.model, 'gflow');
+  assert.equal(trackedImage?.submitArgs?.addToTimeline, undefined,
+    'timeline intent is not persisted into the rerun snapshot');
+
+  const duplicateImage = await execGenerateTool('submit_image', imageArgs, gflowCtx) as { code?: string };
+  assert.equal(duplicateImage.code, 'duplicate_submission');
+  assert.equal(gflowImageCalls - imagePostsBefore, 1, 'duplicate gflow image is rejected before the CLI/route');
+
+  const unconfirmedImage = await executeGenerateCommand(
+    'rerun_generation', { jobId: imageSubmission.operationId }, gflowCtx,
+  ) as { code?: string; error?: string };
+  assert.equal(unconfirmedImage.code, 'confirm_spend_required');
+  assert.match(String(unconfirmedImage.error), /confirmSpend/);
+  assert.equal(gflowImageCalls - imagePostsBefore, 1, 'unconfirmed gflow image rerun makes 0 CLI calls');
+
+  const confirmedImage = await executeGenerateCommand(
+    'rerun_generation', { jobId: imageSubmission.operationId, confirmSpend: true }, gflowCtx,
+  ) as { status?: string; rerunOf?: string };
+  assert.equal(confirmedImage.status, 'queued');
+  assert.equal(confirmedImage.rerunOf, imageSubmission.operationId);
+  assert.equal(gflowImageCalls - imagePostsBefore, 2, 'confirmed gflow image rerun posts exactly once');
+
+  // addToTimeline must not split the idempotency key: true then false is one paid op.
+  resetGenerationIdempotencyMemory();
+  const sequenceProject = 'fixture-gflow-add-timeline';
+  const sequenceTarget = makeTarget();
+  const sequenceCtx = contextFor(sequenceProject, sequenceTarget.target);
+  const sequenceArgs = {
+    model: 'gflow', gflowModel: 'nano2', prompt: 'same still', name: 'Same still', aspectRatio: '16:9',
+  };
+  const sequencePostsBefore = gflowImageCalls;
+  const withTimeline = await execGenerateTool(
+    'submit_image', { ...sequenceArgs, addToTimeline: true }, sequenceCtx,
+  ) as { status?: string; addedTo?: string; timelineSkipped?: string };
+  const withoutTimeline = await execGenerateTool(
+    'submit_image', { ...sequenceArgs, addToTimeline: false }, sequenceCtx,
+  ) as { code?: string };
+  assert.equal(withTimeline.status, 'queued');
+  assert.equal(withTimeline.addedTo, 'media-pool');
+  assert.ok(withTimeline.timelineSkipped);
+  assert.equal(withoutTimeline.code, 'duplicate_submission',
+    'addToTimeline true vs false must share one gflow image idempotency key');
+  assert.equal(gflowImageCalls - sequencePostsBefore, 1,
+    'the true-vs-false sequence makes exactly one generation POST');
+  assert.equal(sequenceTarget.writes.length, 0, 'queued gflow image adds no asset yet');
+  assert.deepEqual(sequenceTarget.state.items, [{ id: 'unchanged-timeline-item' }],
+    'the ignored addToTimeline flag never mutates the timeline');
+  assert.equal((await listTrackedJobs(sequenceProject)).length, 1, 'one queued operation, not two');
+  console.log('PASS addToTimeline true→false normalization: one operation, one POST, zero timeline writes');
+
+  const invalidProject = 'fixture-gflow-invalid';
+  const invalidCtx = contextFor(invalidProject, makeTarget().target);
+  const videoPostsBefore = gflowVideoCalls;
+  const missingCredits = await execGenerateTool('submit_video', {
+    model: 'gflow', gflowModel: 'omni-1.2-flash', prompt: 'drift', durationSeconds: 8, ratio: '16:9',
+  }, invalidCtx) as { error?: string };
+  assert.match(String(missingCredits.error), /maxCredits/);
+  assert.equal(gflowVideoCalls - videoPostsBefore, 0, 'missing maxCredits fails before any CLI call');
+  assert.deepEqual(await listOpenJobs(invalidProject), [],
+    'invalid gflow input creates no submitting job row');
+  console.log('PASS missing maxCredits via execGenerateTool: 0 POSTs, 0 open jobs');
+
+  await registerTrackedJob({
+    projectId: projectA, operationId: 'fixture-gflow-video', jobId: 'fixture-gflow-video',
+    status: 'queued', toolName: 'submit_video', model: 'gflow',
+    submitArgs: {
+      model: 'gflow', gflowModel: 'veo-lite', prompt: 'drift', durationSeconds: 8, ratio: '9:16', maxCredits: 10,
+    },
+  });
+  const unconfirmedVideo = await executeGenerateCommand(
+    'rerun_generation', { jobId: 'fixture-gflow-video' }, gflowCtx,
+  ) as { code?: string };
+  assert.equal(unconfirmedVideo.code, 'confirm_spend_required');
+  assert.equal(gflowVideoCalls - videoPostsBefore, 0, 'unconfirmed gflow video rerun makes 0 CLI calls');
+  console.log('PASS Agent gflow image queued once; addToTimeline ignored; missing maxCredits and unconfirmed reruns=0 CLI calls');
+
+  // Server-originated report without projectId: Project B must still import 0.
+  syntheticReport = {
+    jobId: imageSubmission.operationId, operationId: imageSubmission.operationId, status: 'succeeded',
+    result: { assetId: 'gflow-agent-asset', kind: 'image', path: '/media/uploads/fixture.png', name: 'Gflow agent image', durationSeconds: 3 },
+  };
+  const bJobsBefore = (await listTrackedJobs(projectB)).length;
+  const crossB = makeTarget();
+  const crossPoll = await executeGenerateCommand('track_progress', {
+    action: 'status', target: 'generation', jobIds: imageSubmission.operationId,
+  }, contextFor(projectB, crossB.target)) as { addedAssets: unknown[] };
+  assert.deepEqual(crossPoll.addedAssets, []);
+  assert.equal(crossB.writes.length, 0, "Agent track_progress from Project B imports 0 of A's gflow results");
+  assert.equal((await listTrackedJobs(projectB)).length, bJobsBefore, 'Project B gains no job row for A\'s operation');
+
+  // Same originating project: Agent + Editor share the import mutex → exactly one asset.
+  syntheticReport = { ...syntheticReport, projectId: projectA };
+  const concurrentA = makeTarget();
+  const [agentPollResult, editorPollResult] = await Promise.all([
+    executeGenerateCommand('track_progress', {
+      action: 'status', target: 'generation', jobIds: imageSubmission.operationId,
+    }, contextFor(projectA, concurrentA.target)) as Promise<{ addedAssets: unknown[] }>,
+    pollProjectGenerationJobs(projectA, { action: 'status', jobIds: [imageSubmission.operationId] }, concurrentA.target),
+  ]);
+  assert.equal(concurrentA.writes.length, 1, 'concurrent Agent+Editor polling in A adds exactly 1 asset');
+  assert.deepEqual(concurrentA.state.items, [{ id: 'unchanged-timeline-item' }], 'generation import never writes the timeline');
+  assert.equal(agentPollResult.addedAssets.length + editorPollResult.assets.length, 1,
+    'both pollers report the single shared import');
+  await waitForVisualAnalysisJobs(['gflow-agent-asset'], 1_000);
+  syntheticReport = null;
+  console.log('PASS Agent B poll of A job=0 assets; concurrent Agent+Editor A poll=1 asset; timeline writes=0');
 } finally {
   Date.now = now;
   globalThis.fetch = nativeFetch;

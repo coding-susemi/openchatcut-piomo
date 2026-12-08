@@ -1,4 +1,5 @@
 import { FAL_MODELS } from '../../shared/fal-models';
+import { isGflowReady, parseGflowStatus } from '../../shared/gflow-status';
 // Which key-gated capabilities are actually configured. The booleans are computed
 // SERVER-SIDE in config/vite.config.ts (from .env.local) and injected via `define` as
 // __CONFIGURED_CAPS__ — BOOLEANS ONLY, never any key value reaches the browser.
@@ -43,9 +44,28 @@ export function applyLocalTranscriptionReady(ready: boolean): void {
   localTranscriptionReady = ready;
 }
 
+// gflow is a local paid CLI whose readiness is proven by GET /api/gflow/status
+// (installed+supported+catalog+credits), not by a keystore key. An absent or
+// malformed status must never advertise the paid provider, so this starts false
+// and fails closed on every refresh.
+let gflowReady = false;
+export function applyGflowReady(ready: boolean): void {
+  gflowReady = ready === true;
+}
+/**
+ * Strict status gate shared by appShell and the Settings page. It delegates to
+ * the same parse + readiness functions Settings uses, so an incomplete model
+ * catalog, non-finite balance, or contradictory ready:true payload can never
+ * enable the paid provider in only one of the two paths.
+ */
+export function gflowReadyFromStatus(value: unknown): boolean {
+  return isGflowReady(parseGflowStatus(value));
+}
+
 export function currentCaps(): Record<CapabilityKey, boolean> {
   const caps = liveCaps ?? CONFIGURED_CAPS;
-  return localTranscriptionReady && !caps.transcription ? { ...caps, transcription: true } : caps;
+  const withLocal = localTranscriptionReady && !caps.transcription ? { ...caps, transcription: true } : caps;
+  return gflowReady ? { ...withLocal, image: true, video: true } : withLocal;
 }
 
 // Per-KEY live status (GET /api/keys → keys, booleans only) — refines the manifest to
@@ -68,9 +88,17 @@ export function applyLiveModels(models: Record<string, string>): void {
 // Which vendors light up a capability: `arg` is the EXACT tool-arg value that selects
 // the vendor (and what PREFERRED_*_VENDOR stores); `need` = OR of AND-groups of key
 // names (mirrors keystore computeCaps). An empty AND-group marks a keyless local provider.
-interface ProviderRow { label: string; arg: string; argKey: 'model' | 'provider' | 'platforms'; need: string[][] }
+interface ProviderRow {
+  label: string;
+  arg: string;
+  argKey: 'model' | 'provider' | 'platforms';
+  need: string[][];
+  /** Local CLI readiness, not keystore presence; only listed after a verified status. */
+  gflowOnly?: true;
+}
 const CAP_PROVIDERS: Partial<Record<CapabilityKey, ProviderRow[]>> = {
   image: [
+    { label: 'gflow', arg: 'gflow', argKey: 'model', need: [[]], gflowOnly: true },
     { label: 'Fal.ai', arg: 'fal', argKey: 'model', need: [['FAL_KEY']] },
     { label: 'gpt-image', arg: 'gpt-image-2', argKey: 'model', need: [['IMAGE_API_KEY'], ['OPENAI_API_KEY']] },
     { label: 'Nano Banana', arg: 'nano-banana', argKey: 'model', need: [['GEMINI_API_KEY']] },
@@ -93,6 +121,7 @@ const CAP_PROVIDERS: Partial<Record<CapabilityKey, ProviderRow[]>> = {
     { label: 'Cartesia', arg: 'cartesia', argKey: 'provider', need: [['CARTESIA_API_KEY']] },
   ],
   video: [
+    { label: 'gflow', arg: 'gflow', argKey: 'model', need: [[]], gflowOnly: true },
     { label: 'OFox', arg: 'ofox', argKey: 'model', need: [['LLM_OFOX_API_KEY']] },
     { label: 'Fal.ai', arg: 'fal', argKey: 'model', need: [['FAL_KEY']] },
     { label: 'Seedance', arg: 'seedance2', argKey: 'model', need: [['SEEDANCE_API_KEY']] },
@@ -145,9 +174,11 @@ const rowTag = (r: ProviderRow): string => `${r.label}(${r.argKey}=${r.arg})`;
 
 function configuredProviders(cap: CapabilityKey): ProviderRow[] {
   const rows = CAP_PROVIDERS[cap];
-  if (!rows || !liveKeys) return [];
+  if (!rows) return [];
   const has = (name: string): boolean => Boolean(liveKeys?.[name]?.configured);
-  return rows.filter((row) => row.need.some((group) => group.every(has)));
+  // gflow does not need the key manifest; it is meaningful as soon as the
+  // verified readiness probe landed, even if /api/keys is slow or unavailable.
+  return rows.filter((row) => row.gflowOnly ? gflowReady : Boolean(liveKeys) && row.need.some((group) => group.every(has)));
 }
 
 function falModelSuffix(cap: CapabilityKey): string {

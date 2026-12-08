@@ -2,7 +2,13 @@
 // (no vite define) fallback of the configured-capabilities manifest.
 //   npx tsx src/agent/capabilities.verify.ts
 import assert from 'node:assert/strict';
-import { applyLiveKeyStatus, applyLiveModels, capabilitiesPrompt, CONFIGURED_CAPS, type CapabilityKey } from './capabilities';
+import {
+  applyGflowReady, applyLiveKeyStatus, applyLiveModels, capabilitiesPrompt, CONFIGURED_CAPS,
+  currentCaps, gflowReadyFromStatus, type CapabilityKey,
+} from './capabilities';
+// The Settings parser is the other consumer of /api/gflow/status; both paths
+// must agree on every payload.
+import { isGflowReady, parseGflowStatus } from '../components/settings/settingsGflowVendor';
 
 const ALL_OFF: Record<CapabilityKey, boolean> = {
   image: false, voice: false, video: false, music: false, sound: false,
@@ -160,4 +166,119 @@ assert.ok(firecrawlStock.includes('only FIRECRAWL_API_KEY is configured'),
   'a Firecrawl-only stock setup explains its fallback role instead of listing no provider');
 assert.ok(firecrawlStock.includes('do not pass platforms=firecrawl'),
   'Firecrawl is not advertised as a platforms value');
+applyLiveKeyStatus({});
+
+// ── gflow readiness is a verified status fact, never a saved binary path ──
+const readyImageModel = { name: 'nano2', aliases: ['nano2'], label: 'Nano Banana 2', isDefault: true };
+const readyVideoModel = {
+  name: 'omni-1.2-flash', aliases: ['omni-1.2-flash'], isDefault: true,
+  durations: [3, 5, 10, 15], maxDuration: 15, retiresOn: null,
+};
+const readyStatus = {
+  installed: true, supported: true, configured: true, ready: true,
+  path: 'C:\\Tools\\gflow.exe', version: '0.115.0',
+  models: {
+    image: { models: [readyImageModel], aspects: ['9:16', '16:9'], defaultModel: 'nano2' },
+    video: {
+      models: [readyVideoModel], aspects: ['9:16', '16:9'], tiers: ['fast', 'quality'],
+      defaultModel: 'omni-1.2-flash',
+    },
+  },
+  credits: { available: true, balance: 120, asOf: '2026-12-08T00:00:00Z' },
+};
+assert.equal(gflowReadyFromStatus(readyStatus), true, 'the full ready contract verifies gflow');
+assert.ok(parseGflowStatus(readyStatus), 'Settings parses the same ready payload');
+assert.equal(isGflowReady(parseGflowStatus(readyStatus)), true, 'Settings readiness agrees');
+assert.equal(gflowReadyFromStatus(null), false, 'absent status is not ready');
+assert.equal(gflowReadyFromStatus({ ready: true }), false, 'a partial status is not ready');
+assert.equal(gflowReadyFromStatus({ ...readyStatus, ready: false }), false, 'not-ready status stays off');
+assert.equal(gflowReadyFromStatus({ ...readyStatus, path: '' }), false, 'a blank executable path is not ready');
+assert.equal(gflowReadyFromStatus({ ...readyStatus, version: 42 }), false, 'a mistyped version is not ready');
+assert.equal(gflowReadyFromStatus({ ...readyStatus, configured: false }), false,
+  'ready without configured trust fails closed');
+assert.equal(gflowReadyFromStatus({ ...readyStatus, models: null }), false,
+  'ready without a model catalog fails closed');
+assert.equal(gflowReadyFromStatus({ ...readyStatus, credits: { available: false } }), false,
+  'ready without available credits fails closed');
+assert.equal(gflowReadyFromStatus({
+  installed: true, supported: true, path: 'gflow.exe', version: '0.115.0',
+  ready: true, configured: false, models: null, credits: { available: false },
+}), false, 'contradictory ready:true status fails closed');
+
+// Exact review repros: incomplete families and a non-finite balance must be
+// rejected by BOTH the Settings parser and the Agent readiness gate.
+const incompleteCatalog = { ...readyStatus, models: { image: {}, video: {} } };
+assert.equal(parseGflowStatus(incompleteCatalog), null, 'Settings rejects the incomplete catalog');
+assert.equal(gflowReadyFromStatus(incompleteCatalog), false, 'Agent rejects the incomplete catalog');
+applyGflowReady(gflowReadyFromStatus(incompleteCatalog));
+assert.equal(currentCaps().image, false, 'incomplete catalog never enables image generation');
+assert.equal(currentCaps().video, false, 'incomplete catalog never enables video generation');
+assert.ok(!capabilitiesPrompt().includes('gflow(model=gflow)'), 'incomplete catalog stays out of the prompt');
+
+const stringBalance = { ...readyStatus, credits: { available: true, balance: '120' } };
+assert.equal(parseGflowStatus(stringBalance), null, 'Settings rejects a string credit balance');
+assert.equal(gflowReadyFromStatus(stringBalance), false, 'Agent rejects a string credit balance');
+applyGflowReady(gflowReadyFromStatus(stringBalance));
+assert.equal(currentCaps().image, false, 'string balance never enables image generation');
+assert.equal(currentCaps().video, false, 'string balance never enables video generation');
+assert.ok(!capabilitiesPrompt().includes('gflow(model=gflow)'), 'string balance stays out of the prompt');
+
+const emptyFamilies = {
+  ...readyStatus,
+  models: {
+    image: { models: [], aspects: ['16:9'], defaultModel: null },
+    video: { models: [], aspects: ['16:9'], tiers: [], defaultModel: null },
+  },
+};
+assert.equal(parseGflowStatus(emptyFamilies), null, 'Settings rejects empty model families');
+assert.equal(gflowReadyFromStatus(emptyFamilies), false, 'Agent rejects empty model families');
+const emptyAspects = {
+  ...readyStatus,
+  models: {
+    image: { models: [readyImageModel], aspects: [], defaultModel: null },
+    video: { models: [readyVideoModel], aspects: [], tiers: [], defaultModel: null },
+  },
+};
+assert.equal(parseGflowStatus(emptyAspects), null, 'Settings rejects empty aspect lists');
+assert.equal(gflowReadyFromStatus(emptyAspects), false, 'Agent rejects empty aspect lists');
+const infiniteBalance = { ...readyStatus, credits: { available: true, balance: Number.POSITIVE_INFINITY } };
+assert.equal(parseGflowStatus(infiniteBalance), null, 'Settings rejects an infinite credit balance');
+assert.equal(gflowReadyFromStatus(infiniteBalance), false, 'Agent rejects an infinite credit balance');
+
+const agreementPayloads = {
+  ready: readyStatus,
+  incompleteCatalog,
+  stringBalance,
+  emptyFamilies,
+  emptyAspects,
+  infiniteBalance,
+  notConfigured: { ...readyStatus, configured: false },
+  unavailableCredits: { ...readyStatus, credits: { available: false, balance: null, reason: 'reauth' } },
+  malformedPath: { ...readyStatus, path: 42 },
+};
+for (const [name, payload] of Object.entries(agreementPayloads)) {
+  assert.equal(gflowReadyFromStatus(payload), isGflowReady(parseGflowStatus(payload)),
+    `Agent readiness matches Settings parse for ${name}`);
+}
+
+applyLiveKeyStatus({ GFLOW_BIN_PATH: { configured: true } });
+applyLiveModels({});
+applyGflowReady(false);
+assert.equal(currentCaps().image, false, 'a saved gflow path alone never enables image generation');
+assert.equal(currentCaps().video, false, 'a saved gflow path alone never enables video generation');
+assert.ok(!capabilitiesPrompt().includes('gflow(model=gflow)'), 'unverified gflow stays out of the prompt');
+
+applyGflowReady(true);
+assert.equal(currentCaps().image, true, 'verified gflow makes image generation available');
+assert.equal(currentCaps().video, true, 'verified gflow makes video generation available');
+const gflowPrompt = capabilitiesPrompt();
+assert.ok(gflowPrompt.includes('Image generation(submit_image') && gflowPrompt.includes('gflow(model=gflow)'),
+  'PIOMO/Agent sees verified gflow image routing');
+assert.ok(gflowPrompt.includes('Video generation(submit_video') && gflowPrompt.includes('gflow(model=gflow)'),
+  'PIOMO/Agent sees verified gflow video routing');
+
+applyGflowReady(false);
+assert.equal(currentCaps().image, false);
+assert.equal(currentCaps().video, false);
+assert.ok(!capabilitiesPrompt().includes('gflow(model=gflow)'), 'applyGflowReady(false) withdraws gflow');
 applyLiveKeyStatus({});

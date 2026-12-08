@@ -1,6 +1,6 @@
 import type { AgentContext } from '../context';
 import type { MediaAsset, ProjectDoc, Timeline, TimelineState } from '../../editor/types';
-import { submitImage } from '../../generate/image';
+import { submitGflowImage, submitImage, type GflowImageSubmission, type SubmitImageArgs } from '../../generate/image';
 import { submitMusic, type MusicGenerationSubmission } from '../../generate/music';
 import { submitSound, type SoundGenerationSubmission } from '../../generate/sound';
 import { submitSubtitleExport, type SubmitSubtitleExportArgs } from '../../generate/subtitles';
@@ -51,8 +51,46 @@ function addAsset(ctx: AgentContext, asset: MediaAsset, timeline = false): void 
   void cacheMediaFromUrl(asset.src, asset.name);
 }
 
+// gflow image jobs are queued: there is no asset to place yet, so addToTimeline
+// is ignored and the result is imported later by track_progress.
+async function submitGflowImageHandler(input: SubmitImageArgs, args: GenerateArgs, ctx: AgentContext): Promise<unknown> {
+  const projectId = ctx.getProjectId?.();
+  if (!projectId) throw new Error('gflow image generation requires a persisted project id');
+  const operationId = submissionOperationId(args);
+  const submitArgs = Object.fromEntries(Object.entries({
+    model: 'gflow', gflowModel: input.gflowModel, prompt: input.prompt, name: input.name, aspectRatio: input.aspectRatio,
+  }).filter(([, value]) => value !== undefined));
+  const label = input.name || input.prompt.slice(0, 80) || 'gflow image';
+  await registerSubmissionIntent(ctx, operationId, 'submit_image', label, submitArgs, 'gflow', 'gflow');
+  let submission: GflowImageSubmission;
+  try {
+    submission = await submitGflowImage({
+      projectId, operationId, gflowModel: input.gflowModel, prompt: input.prompt, name: input.name,
+      aspectRatio: input.aspectRatio as Parameters<typeof submitGflowImage>[0]['aspectRatio'],
+    });
+  } catch (error) {
+    const retryClass = await recordSubmissionFailure(ctx, operationId, error);
+    if (retryClass === 'provider-retryable') {
+      return {
+        status: 'pending', resumable: true, operationId, jobId: operationId, retryClass,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    throw error;
+  }
+  await trackSubmission(ctx, submission, label, 'submit_image', submitArgs, 'gflow');
+  return {
+    ok: true, model: 'gflow', ...submission, addedTo: 'media-pool',
+    ...(args.addToTimeline === true
+      ? { timelineSkipped: 'gflow images are queued; they are added to the media pool when complete, not to the timeline.' }
+      : {}),
+    next: `Call track_progress with target=generation and jobIds=${submission.jobId}.`,
+  };
+}
+
 const submitImageHandler: Handler = async (args, ctx) => {
   const input = buildSubmitImageArgs(args);
+  if (input.model === 'gflow') return submitGflowImageHandler(input, args, ctx);
   const addToTimeline = shouldAddImageToTimeline(args);
   const assets = await submitImage(input, ctx.getState());
   assets.forEach((asset) => addAsset(ctx, asset, addToTimeline));
@@ -104,7 +142,7 @@ const submitSoundHandler: Handler = async (args, ctx) => {
 async function registerSubmissionIntent(
   ctx: AgentContext,
   operationId: string,
-  toolName: 'submit_music' | 'submit_sound' | 'submit_video',
+  toolName: 'submit_image' | 'submit_music' | 'submit_sound' | 'submit_video',
   label: string,
   submitArgs: Record<string, unknown>,
   provider?: string,
@@ -166,7 +204,7 @@ async function trackSubmission(
     sourceRevisions?: string[];
   },
   label: string,
-  toolName: 'submit_music' | 'submit_sound' | 'submit_video',
+  toolName: 'submit_image' | 'submit_music' | 'submit_sound' | 'submit_video',
   submitArgs: Record<string, unknown>,
   model?: string,
 ): Promise<void> {
@@ -226,13 +264,15 @@ const submitMusicHandler: Handler = async (args, ctx) => {
 
 const submitVideoHandler: Handler = async (args, ctx) => {
   const input = buildSubmitVideoArgs(args);
+  const projectId = ctx.getProjectId?.();
+  if (input.model === 'gflow' && !projectId) throw new Error('gflow video generation requires a persisted project id');
   const operationId = submissionOperationId(args);
   const submitArgs: Record<string, unknown> = { ...input };
   const label = input.name || input.prompt?.slice(0, 80) || input.model;
   await registerSubmissionIntent(ctx, operationId, 'submit_video', label, submitArgs, input.model, input.model);
   let submission: VideoGenerationSubmission;
   try {
-    submission = await submitVideo({ ...input, operationId }, ctx.getState());
+    submission = await submitVideo({ ...input, ...(input.model === 'gflow' ? { projectId } : {}), operationId }, ctx.getState());
   } catch (error) {
     const retryClass = await recordSubmissionFailure(ctx, operationId, error);
     if (retryClass === 'provider-retryable') {
@@ -377,6 +417,15 @@ async function rerunGenerationHandler(args: GenerateArgs, ctx: AgentContext): Pr
       code: 'legacy_summary',
     };
   }
+  // gflow is paid: a rerun must be explicitly confirmed by the user first and
+  // must fail before any CLI/provider call when the confirmation is missing.
+  const gflowRerun = original.model === 'gflow' || original.submitArgs.model === 'gflow';
+  if (gflowRerun && args.confirmSpend !== true) {
+    return {
+      error: `rerunning gflow operation ${original.operationId} can spend Flow credits; pass confirmSpend:true after the user explicitly confirms the rerun`,
+      code: 'confirm_spend_required',
+    };
+  }
   const rerunArgs: GenerateArgs = {
     ...original.submitArgs,
     __rerunGeneration: true,
@@ -384,6 +433,8 @@ async function rerunGenerationHandler(args: GenerateArgs, ctx: AgentContext): Pr
   };
   const result = original.toolName === 'submit_video'
     ? await submitVideoHandler(rerunArgs, ctx)
+    : original.toolName === 'submit_image'
+      ? await submitImageHandler(rerunArgs, ctx)
     : original.toolName === 'submit_music'
       ? await submitMusicHandler(rerunArgs, ctx)
       : original.toolName === 'submit_sound'

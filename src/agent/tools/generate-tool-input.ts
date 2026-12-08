@@ -18,9 +18,44 @@ const list = (value: unknown): string[] | undefined => {
   const items = value.map(String).map((item) => item.trim()).filter(Boolean);
   return items.length ? items : undefined;
 };
+const oneOf = <T extends string>(values: readonly T[], value: unknown): value is T =>
+  typeof value === 'string' && (values as readonly string[]).includes(value);
+
+// Mirrors server/gflow/requests.ts & models.ts: the CLI catalog validates the
+// live limits, while these are the stable aliases/aspects the Agent may send.
+export const GFLOW_IMAGE_MODELS = ['nano2', 'nano-pro', 'nano2-lite', 'image4'] as const;
+export const GFLOW_VIDEO_MODELS = ['omni-1.2-flash', 'veo-lite', 'veo-lite-lp'] as const;
+export const GFLOW_VIDEO_MODES = ['t2v', 'i2v', 'r2v'] as const;
+export const GFLOW_IMAGE_ASPECTS = ['16:9', '9:16', '1:1', '4:3', '3:4'] as const;
+export const GFLOW_VIDEO_ASPECTS = ['16:9', '9:16'] as const;
+
+function buildGflowImageArgs(args: GenerateArgs): SubmitImageArgs {
+  if (list(args.referenceAssetIds)?.length) {
+    throw new Error('gflow image is text-to-image only; remove referenceAssetIds');
+  }
+  if (str(args.maskAssetId)) throw new Error('gflow image is text-to-image only; maskAssetId is not supported');
+  if (num(args.width) !== undefined || num(args.height) !== undefined) {
+    throw new Error('gflow image does not accept custom width/height; use aspectRatio');
+  }
+  const requestedModel = args.gflowModel;
+  if (requestedModel !== undefined && !oneOf(GFLOW_IMAGE_MODELS, requestedModel)) {
+    throw new Error(`gflowModel must be one of ${GFLOW_IMAGE_MODELS.join(', ')}`);
+  }
+  const aspectRatio = args.aspectRatio === undefined ? '16:9' : args.aspectRatio;
+  if (!oneOf(GFLOW_IMAGE_ASPECTS, aspectRatio)) {
+    throw new Error(`gflow aspectRatio must be one of ${GFLOW_IMAGE_ASPECTS.join(', ')}`);
+  }
+  const count = num(args.count);
+  if (count !== undefined && count !== 1) throw new Error('gflow generates exactly one image per call');
+  return {
+    model: 'gflow', gflowModel: requestedModel as SubmitImageArgs['gflowModel'],
+    prompt: String(args.prompt ?? ''), name: String(args.name ?? ''), aspectRatio, count: 1,
+  };
+}
 
 export function buildSubmitImageArgs(args: GenerateArgs): SubmitImageArgs {
   const model = args.model as SubmitImageArgs['model'];
+  if (model === 'gflow') return buildGflowImageArgs(args);
   const references = list(args.referenceAssetIds);
   const aspectRatio = args.aspectRatio as SubmitImageArgs['aspectRatio'];
   const width = aspectRatio === undefined ? num(args.width) : undefined;
@@ -234,6 +269,43 @@ const geminiOmniVideo = (args: GenerateArgs): SubmitVideoArgs => ({
   ...videoBase(args, 'gemini-omni'), ratio: str(args.ratio), refImages: list(args.refImages),
 });
 
+// gflow (local Google Flow CLI) is a paid, queued provider: the cap is mandatory
+// and the request shape mirrors server/gflow/requests.ts. Frames and image
+// references stay mutually exclusive (preflight/server enforce the pair rules).
+const gflowVideo = (args: GenerateArgs): SubmitVideoArgs => {
+  const maxCredits = num(args.maxCredits);
+  if (maxCredits === undefined || !Number.isSafeInteger(maxCredits) || maxCredits <= 0) {
+    throw new Error('maxCredits is required for gflow video and must be a positive integer');
+  }
+  const requestedModel = args.gflowModel;
+  if (requestedModel !== undefined && !oneOf(GFLOW_VIDEO_MODELS, requestedModel)) {
+    throw new Error(`gflowModel must be one of ${GFLOW_VIDEO_MODELS.join(', ')}`);
+  }
+  const gflowMode = args.gflowMode;
+  if (gflowMode !== undefined && !oneOf(GFLOW_VIDEO_MODES, gflowMode)) {
+    throw new Error(`gflowMode must be one of ${GFLOW_VIDEO_MODES.join(', ')}`);
+  }
+  const duration = args.durationSeconds;
+  if (typeof duration !== 'number' || !Number.isSafeInteger(duration) || duration <= 0) {
+    throw new Error('gflow durationSeconds must be a positive whole number of seconds');
+  }
+  const ratio = args.ratio === undefined ? undefined : str(args.ratio);
+  if (ratio !== undefined && !oneOf(GFLOW_VIDEO_ASPECTS, ratio)) {
+    throw new Error(`gflow ratio must be one of ${GFLOW_VIDEO_ASPECTS.join(', ')}`);
+  }
+  if (list(args.refVideos)?.length || list(args.refAudios)?.length) {
+    throw new Error('gflow does not support video or audio references');
+  }
+  const prompt = str(args.prompt);
+  if (!prompt) throw new Error('gflow video requires a prompt');
+  return {
+    model: 'gflow', prompt, name: str(args.name), durationSeconds: duration, ratio,
+    gflowModel: requestedModel as SubmitVideoArgs['gflowModel'],
+    gflowMode: gflowMode as SubmitVideoArgs['gflowMode'], maxCredits,
+    firstFrame: str(args.firstFrame), lastFrame: str(args.lastFrame), refImages: list(args.refImages),
+  };
+};
+
 const falVideo = (args: GenerateArgs): SubmitVideoArgs => {
   for (const key of ['mode', 'refVideoMode', 'promptOptimizer', 'fastPretreatment', 'seed', 'cameraFixed', 'watermark', 'returnLastFrame', 'executionExpiresAfter', 'priority', 'multiPrompts', 'shotType']) {
     if (args[key] !== undefined) throw new Error(`${key} is not supported by the Fal video integration`);
@@ -248,11 +320,11 @@ const falVideo = (args: GenerateArgs): SubmitVideoArgs => {
 const VIDEO_STRATEGIES = {
   fal: falVideo, seedance2: seedanceVideo, kling: klingVideo, hailuo: hailuoVideo,
   byteplus: byteplusVideo, 'grok-imagine-video': grokVideo, ofox: ofoxVideo,
-  'agnes-video': agnesVideo, 'gemini-omni': geminiOmniVideo,
+  'agnes-video': agnesVideo, 'gemini-omni': geminiOmniVideo, gflow: gflowVideo,
 } as const;
 export function buildSubmitVideoArgs(args: GenerateArgs): SubmitVideoArgs {
   const model = args.model === undefined ? 'seedance2' : args.model;
-  if (model !== 'seedance2' && model !== 'kling' && model !== 'hailuo' && model !== 'byteplus' && model !== 'grok-imagine-video' && model !== 'ofox' && model !== 'agnes-video' && model !== 'fal' && model !== 'gemini-omni') {
+  if (model !== 'seedance2' && model !== 'kling' && model !== 'hailuo' && model !== 'byteplus' && model !== 'grok-imagine-video' && model !== 'ofox' && model !== 'agnes-video' && model !== 'fal' && model !== 'gemini-omni' && model !== 'gflow') {
     throw new Error('Unsupported video model; select an available provider before submitting or rerunning.');
   }
   return VIDEO_STRATEGIES[model](args);

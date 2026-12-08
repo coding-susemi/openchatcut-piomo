@@ -7,6 +7,7 @@ export const GENERATE_WORKFLOW = `
 - If the project is not 16:9, ask for the desired aspect ratio. Never upgrade to 2K/4K unless the user explicitly requests it.
 - Pass project image asset IDs through referenceAssetIds; never fetch reference bytes yourself.
 - Generated images are saved to the media pool. If the user says "media pool/library only" or asks not to change the timeline, set addToTimeline=false; otherwise propose timeline placement.
+- model=gflow is the local Google Flow CLI: pass gflowModel (nano2/nano-pro/nano2-lite/image4), exactly one image, no references, and aspects 16:9/9:16/1:1/4:3/3:4. gflow images are queued, so addToTimeline is ignored and the asset appears only after track_progress succeeds.
 
 ## TTS voice generation
 - Use submit_voice only for explicitly requested TTS after the user confirms a configured provider and a concrete provider-specific voiceId. MiniMax timbre mixing is the only exception, plus Doubao when a default speaker ID is saved in Settings (then voiceId may be omitted).
@@ -36,10 +37,11 @@ export const GENERATE_WORKFLOW = `
 - Seedance supports 2–15 seconds, resolution 480p/720p(default)/1080p/4k, typed image/video/audio references, optional audio/seed/camera/watermark/last-frame/expiry/priority controls. Kling supports 3–15 seconds, std/pro, images (≤7, or ≤4 with one refVideo), refVideoMode feature|base, customize/intelligence multi-shot; use @ImageN/@Video1 in prompts. Hailuo supports 6 or 10 seconds, 512p (Hailuo-02), 720p→768P, or 1080p (6s only), firstFrame/lastFrame, optional promptOptimizer/fastPretreatment, or S2V-01 subject-reference via firstFrame when that model is selected; no multi-ref multi-shot.
 - References must be project asset IDs and must stay in refImages/refVideos/refAudios by media type. lastFrame requires firstFrame.
 - For Kling customize, omit top-level prompt; use 2–6 consecutive multiPrompts whose integer durations sum to durationSeconds.
+- gflow video is the local paid Flow CLI: pass gflowModel (omni-1.2-flash/veo-lite/veo-lite-lp), an integer durationSeconds, 16:9 or 9:16, gflowMode t2v/i2v/r2v, and a positive maxCredits (mandatory). Use firstFrame/lastFrame or refImages, never both, and no video/audio references.
 - submit_video returns immediately with a jobId. Call track_progress target=generation with action=status or action=wait; only a successful tracked result creates the media-pool video asset.
 
 ## Generation job progress
-- Use track_progress only with target=generation for Sonilo submit_sound, submit_music, and submit_video job IDs. action=params reads submitted settings, status is non-blocking, wait is explicitly bounded by timeoutSeconds, and resume retries a failed result download without regenerating.
+- Use track_progress only with target=generation for Sonilo submit_sound, submit_music, submit_video, and queued gflow submit_image/submit_video job IDs. action=params reads submitted settings, status is non-blocking, wait is explicitly bounded by timeoutSeconds, and resume retries a failed result download without regenerating.
 - Do not claim a generated asset exists until track_progress reports succeeded and addedAssets includes it. Retrying track_progress is idempotent and never duplicates an existing asset.
 
 ## Export
