@@ -24,6 +24,7 @@ import { LocalModelPackPane } from './LocalModelPackPane';
 import { SemanticModelPackPane } from './SemanticModelPackPane';
 import { SettingsNoteAction } from './SettingsNoteAction.tsx';
 import { StorageLocationStatus } from './StorageLocationStatus';
+import { ProbeFeedback, type ProbeResponse } from './settingsProbeFeedback';
 import {
   gflowRouteOptionDisabled,
   gflowStatusDetail,
@@ -215,8 +216,7 @@ function GflowStatusCard({ controller }: { controller: GflowSettingsController }
 // ── Test connection ───────────────────────────────────────────────────────
 
 interface ProbeRequestResult { body: ProbeResponse; staged: boolean; }
-interface ProbeResponse { ok: boolean; message: string; latencyMs?: number; models?: string[]; }
-interface ProbeShown { page: string; ok: boolean; message: string; }
+interface ProbeShown extends ProbeRequestResult { page: string; }
 
 /** Unsaved temporary values in the fields on this page → detect overrides; the empty string represents the default value for this test. */
 function stagedOverrides(page: SettingsVendorPage, values: Values): Record<string, string> {
@@ -242,7 +242,9 @@ async function requestProbe(page: SettingsVendorPage, ctx: FieldCtx, translate: 
     body: JSON.stringify({ page: page.key, overrides }),
   });
   const body = await res.json().catch(() => null) as ProbeResponse | null;
-  if (!body || typeof body.message !== 'string') throw new Error(translate('测试请求失败 ({n})', { n: res.status }));
+  if (!res.ok || !body || typeof body.ok !== 'boolean' || typeof body.message !== 'string') {
+    throw new Error(translate('测试请求失败 ({n})', { n: res.status }));
+  }
   return { body, staged };
 }
 
@@ -256,14 +258,14 @@ export function TestConnectionRow({ page, ctx }: { page: SettingsVendorPage; ctx
     setBusy(true); setResult(null);
     try {
       const { body, staged } = await requestProbe(page, ctx, t);
-      const suffix = staged && body.ok ? t('（按当前输入测试，记得保存）') : '';
-      setResult({ page: page.key, ok: body.ok, message: t(body.message) + suffix });
+      setResult({ page: page.key, body, staged });
       const modelField = page.fields.find((field) => field.discoverableModel);
       if (body.ok && modelField && Array.isArray(body.models)) {
         ctx.onModelsDiscovered(modelField.name, body.models);
       }
     } catch (err) {
-      setResult({ page: page.key, ok: false, message: err instanceof Error ? err.message : String(err) });
+      const message = page.connection === 'gflow' ? 'gflow.failed' : err instanceof Error ? err.message : String(err);
+      setResult({ page: page.key, body: { ok: false, message }, staged: false });
     } finally {
       setBusy(false);
     }
@@ -277,11 +279,7 @@ export function TestConnectionRow({ page, ctx }: { page: SettingsVendorPage; ctx
         style={{ ...testBtn, opacity: busy ? 0.6 : 1, cursor: busy ? 'default' : 'pointer' }}>
         {busy ? t('测试中…') : discoversModels ? t('测试并读取模型') : isProxy ? t('测试代理连接') : t('测试连接')}
       </button>
-      {shown && (
-        <span style={{ ...testMsg, color: shown.ok ? ON : WARN }} title={shown.message}>
-          {shown.ok ? '✓ ' : '✗ '}{shown.message}
-        </span>
-      )}
+      {shown && <ProbeFeedback gflow={page.connection === 'gflow'} body={shown.body} staged={shown.staged} />}
       {!shown && !busy && (
         <span style={{ ...testMsg, color: theme.textDim }}>
           {discoversModels

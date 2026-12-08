@@ -1,6 +1,7 @@
 export interface ProbeResult {
   ok: boolean;
   message: string;
+  messageParams?: Record<string, string>;
   status?: number;
   latencyMs?: number;
   models?: string[];

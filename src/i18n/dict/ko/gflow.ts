@@ -1,5 +1,10 @@
 // KO dictionary for the gflow Stage 1 generation panel, Settings vendor page, and error banners.
 export default {
+  "gflow {version} is available · {path} · {latency}ms": "gflow {version} 사용 가능 · {path} · {latency}ms",
+  "{fields} not saved. Save your settings before testing; the test never uses unsaved paths.": "{fields}이(가) 저장되지 않았습니다. 설정을 저장한 뒤 다시 테스트하세요. 저장하지 않은 경로는 테스트에 사용하지 않습니다.",
+  "gflow is unavailable. Install gflow or save a valid executable path (.exe on Windows).": "gflow를 사용할 수 없습니다. gflow를 설치하거나 올바른 실행 파일 경로(Windows에서는 .exe)를 저장하세요.",
+  "gflow is installed but its version could not be verified. Update the CLI and retry.": "gflow가 설치되어 있지만 버전을 확인할 수 없습니다. CLI를 업데이트하고 다시 시도하세요.",
+  "The gflow connection test failed. Try again.": "gflow 연결 테스트에 실패했습니다. 다시 시도하세요.",
   "0 个 Flow 视频积分 · 每日图片配额另计": "0 Flow 영상 크레딧 · 일일 이미지 할당량 별도",
   "B 卷图片": "B롤 이미지",
   "HOME 目录（可选）": "HOME 디렉터리(선택)",

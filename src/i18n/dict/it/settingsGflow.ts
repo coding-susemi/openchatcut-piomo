@@ -1,5 +1,10 @@
 // IT dictionary for the gflow Stage 1 Settings vendor page and status copy.
 export default {
+  "gflow {version} is available · {path} · {latency}ms": "gflow {version} è disponibile · {path} · {latency}ms",
+  "{fields} not saved. Save your settings before testing; the test never uses unsaved paths.": "{fields}: modifiche non salvate. Salva le impostazioni prima di eseguire il test, che non usa percorsi non salvati.",
+  "gflow is unavailable. Install gflow or save a valid executable path (.exe on Windows).": "gflow non è disponibile. Installa gflow o salva un percorso valido per l'eseguibile (.exe su Windows).",
+  "gflow is installed but its version could not be verified. Update the CLI and retry.": "gflow è installato, ma non è stato possibile verificarne la versione. Aggiorna la CLI e riprova.",
+  "The gflow connection test failed. Try again.": "Il test di connessione a gflow non è riuscito. Riprova.",
   "HOME 目录（可选）": "Cartella HOME (facoltativa)",
   "Profile（可选）": "Profilo (facoltativo)",
   "Windows 仅支持 .exe，不支持 .cmd/.bat/.ps1。留空时自动检测；修改后先保存，再测试连接——测试不会用未保存的路径启动进程。": "Su Windows è supportato solo .exe; .cmd/.bat/.ps1 non sono supportati. Lascia vuoto per il rilevamento automatico; dopo una modifica salva prima e poi prova la connessione: il test non avvia mai processi con percorsi non salvati.",

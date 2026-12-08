@@ -49,9 +49,15 @@ export async function resolveGflowExecutable(
   const name = windows ? 'gflow.exe' : 'gflow';
   const entries = (env.PATH ?? env.Path ?? '').split(delimiter)
     .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
-  const profile = windows ? env.USERPROFILE?.trim() : env.HOME?.trim();
   const candidates = entries.map((entry) => resolve(entry, name));
-  if (profile) candidates.push(resolve(profile, '.local', 'bin', name));
+  // uv installs launchers in its configured bin directory or the user executable directory.
+  const dataHome = env.XDG_DATA_HOME?.trim();
+  for (const bin of [env.UV_TOOL_BIN_DIR?.trim(), env.XDG_BIN_HOME?.trim(), dataHome && resolve(dataHome, '..', 'bin')]) {
+    if (bin) candidates.push(resolve(bin, name));
+  }
+  for (const home of [env.GFLOW_HOME_DIR?.trim(), (windows ? env.USERPROFILE : env.HOME)?.trim()]) {
+    if (home) candidates.push(resolve(home, '.local', 'bin', name));
+  }
   for (const path of new Set(candidates)) {
     if (await isExecutableFile(path)) return path;
   }

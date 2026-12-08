@@ -18,10 +18,11 @@ export function gflowStrictZeroSpend(): boolean {
 
 const localRunner: GflowProcessRunner = {
   async run(argv, options) {
-    const executable = await resolveGflowExecutable(getKey('GFLOW_BIN_PATH').trim() || undefined);
-    if (!executable) throw new Error('gflow is not installed');
     const home = getKey('GFLOW_HOME_DIR').trim() || process.env.GFLOW_HOME_DIR;
-    return createGflowProcessRunner(executable, { env: { ...process.env, GFLOW_HOME_DIR: home } }).run(argv, options);
+    const env = { ...process.env, GFLOW_HOME_DIR: home };
+    const executable = await resolveGflowExecutable(getKey('GFLOW_BIN_PATH').trim() || undefined, env);
+    if (!executable) throw new Error('gflow is not installed');
+    return createGflowProcessRunner(executable, { env }).run(argv, options);
   },
 };
 

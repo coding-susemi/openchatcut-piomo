@@ -398,10 +398,8 @@ assert.match(networkMessage(Object.assign(new Error('The operation was aborted d
 
     const discoveredResult = await runProbe('image/gflow', {});
     assert.equal(discoveredResult.ok, true, 'no saved path -> normal executable discovery');
-    assert.ok(
-      discoveredResult.message.includes(discovered),
-      `discovery must use the PATH executable, not ambient config: ${discoveredResult.message}`,
-    );
+    assert.equal(discoveredResult.message, 'gflow.available');
+    assert.equal(discoveredResult.messageParams?.path, discovered, 'discover from PATH, not ambient config');
 
     const savedDir = join(fixtureHome, 'saved-bin');
     mkdirSync(savedDir, { recursive: true });
@@ -418,7 +416,9 @@ assert.match(networkMessage(Object.assign(new Error('The operation was aborted d
     const savedResult = await runGflowProbe({}, recordingInspector);
     assert.equal(configuredPath, savedGflow, 'the seeded saved path reaches the installation probe');
     assert.equal(savedResult.ok, true, 'the saved path probe succeeds');
-    assert.ok(savedResult.message.includes(savedGflow), 'the probe result names the saved path');
+    assert.equal(savedResult.message, 'gflow.available');
+    assert.deepEqual(savedResult.messageParams, { path: savedGflow, version: '0.115.0' });
+    assert.equal(typeof savedResult.latencyMs, 'number');
   } finally {
     for (const key of envKeys) {
       if (savedEnv[key] === undefined) delete process.env[key];
@@ -439,25 +439,30 @@ assert.match(networkMessage(Object.assign(new Error('The operation was aborted d
       const unsavedValue = name === 'GFLOW_BIN_PATH' ? process.execPath : fixtureHome;
       const refused = await runGflowProbe({ [name]: unsavedValue }, neverInspect);
       assert.equal(refused.ok, false, `${page} refuses an unsaved ${name}`);
-      assert.match(refused.message, /先保存/, `${page} names the save-first requirement for ${name}`);
-      assert.doesNotMatch(refused.message, /HTTP|--version/, `${page} does not report a spawn result for ${name}`);
+      assert.equal(refused.message, 'gflow.unsaved');
+      assert.deepEqual(refused.messageParams, { fields: name });
     }
   }
   assert.equal(inspections, 0, 'unsaved path/home never reaches installation/execFile');
   const viaRoute = await runProbe('image/gflow', { GFLOW_BIN_PATH: process.execPath });
   assert.equal(viaRoute.ok, false, 'the route also refuses an unsaved path');
-  assert.match(viaRoute.message, /先保存/);
+  assert.equal(viaRoute.message, 'gflow.unsaved');
+  assert.deepEqual(viaRoute.messageParams, { fields: 'GFLOW_BIN_PATH' });
+
+  const failed = await runGflowProbe({}, async () => { throw new Error('不应显示的诊断信息'); });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.message, 'gflow.failed');
+  assert.equal(failed.messageParams, undefined, 'unexpected diagnostics are not display parameters');
 
   seedKeystore({ GFLOW_BIN_PATH: join(fixtureHome, 'missing-gflow.exe'), GFLOW_HOME_DIR: fixtureHome });
   const missing = await runProbe('image/gflow', {});
   assert.equal(missing.ok, false, 'missing saved gflow is an unavailable result');
-  assert.match(missing.message, /gflow 不可用/);
-  assert.doesNotMatch(missing.message, /HTTP/, 'local probe never borrows HTTP error copy');
+  assert.equal(missing.message, 'gflow.unavailable');
 
   seedKeystore({ GFLOW_BIN_PATH: `${join(fixtureHome, 'gflow.exe')}\u0000injected` });
   const injected = await runProbe('video/gflow', {});
   assert.equal(injected.ok, false, 'a saved path with a NUL byte is an unavailable result');
-  assert.match(injected.message, /gflow 不可用/, 'path injection is contained in the installation error copy');
+  assert.equal(injected.message, 'gflow.unavailable', 'malformed paths do not become display prose');
 
   if (process.platform === 'win32') {
     const cmd = join(fixtureHome, 'gflow.cmd');
@@ -465,14 +470,14 @@ assert.match(networkMessage(Object.assign(new Error('The operation was aborted d
     seedKeystore({ GFLOW_BIN_PATH: cmd });
     const unsupported = await runProbe('video/gflow', {});
     assert.equal(unsupported.ok, false, 'a .cmd override is refused by the installation resolver');
-    assert.match(unsupported.message, /\.exe/, 'the clean result names the Windows .exe requirement');
+    assert.equal(unsupported.message, 'gflow.unavailable');
 
     const fakeExe = join(fixtureHome, 'fake-gflow.exe');
     writeFileSync(fakeExe, 'not a real executable');
     seedKeystore({ GFLOW_BIN_PATH: fakeExe });
     const broken = await runProbe('video/gflow', {});
     assert.equal(broken.ok, false, 'a non-executable .exe is an unavailable result');
-    assert.match(broken.message, /版本不可用/, 'the clean result reports the failed --version check');
+    assert.equal(broken.message, 'gflow.unsupported', 'the result classifies the failed --version check');
   }
 }
 

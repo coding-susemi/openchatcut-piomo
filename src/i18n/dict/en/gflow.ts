@@ -1,5 +1,10 @@
 // EN dictionary for the gflow Stage 1 generation panel, Settings vendor page, and error banners.
 export default {
+  "gflow {version} is available · {path} · {latency}ms": "gflow {version} is available · {path} · {latency}ms",
+  "{fields} not saved. Save your settings before testing; the test never uses unsaved paths.": "{fields} not saved. Save your settings before testing; the test never uses unsaved paths.",
+  "gflow is unavailable. Install gflow or save a valid executable path (.exe on Windows).": "gflow is unavailable. Install gflow or save a valid executable path (.exe on Windows).",
+  "gflow is installed but its version could not be verified. Update the CLI and retry.": "gflow is installed but its version could not be verified. Update the CLI and retry.",
+  "The gflow connection test failed. Try again.": "The gflow connection test failed. Try again.",
   "0 个 Flow 视频积分 · 每日图片配额另计": "0 Flow video credits · separate daily image quota",
   "B 卷图片": "B-roll image",
   "HOME 目录（可选）": "HOME directory (optional)",

@@ -19,7 +19,6 @@ import {
   parseModelCatalog,
   parseOpperChatModelCatalog,
   parseTextModelCatalog,
-  sanitizeProbeText,
   type ProbeResult,
 } from './key-probe-result.ts';
 import { PROBE_TIMEOUT_MS } from './key-probe-local.ts';
@@ -274,7 +273,8 @@ export async function runGflowProbe(
   if (unsaved.length > 0) {
     return {
       ok: false,
-      message: `${unsaved.join(' / ')} 尚未保存 · 请先保存设置，再测试连接（不会用未保存的路径启动 gflow）`,
+      message: 'gflow.unsaved',
+      messageParams: { fields: unsaved.join(' / ') },
     };
   }
   const started = Date.now();
@@ -282,17 +282,17 @@ export async function runGflowProbe(
     const info = await inspect(getKey('GFLOW_BIN_PATH').trim() || undefined, gflowProbeEnv());
     const latencyMs = Date.now() - started;
     if (!info.installed) {
-      const detail = sanitizeProbeText(info.error ?? '未找到 gflow.exe');
-      return { ok: false, latencyMs, message: `gflow 不可用 · ${detail} · 请安装 gflow 或保存有效的 .exe 路径` };
+      return { ok: false, latencyMs, message: 'gflow.unavailable' };
     }
     if (!info.supported) {
-      const detail = sanitizeProbeText(info.error ?? '请升级 gflow CLI');
-      return { ok: false, latencyMs, message: `gflow 已安装但版本不可用 · ${detail}` };
+      return { ok: false, latencyMs, message: 'gflow.unsupported' };
     }
-    return { ok: true, latencyMs, message: `gflow ${info.version} 可用 · ${info.path} · ${latencyMs}ms` };
-  } catch (error) {
-    const detail = sanitizeProbeText(error instanceof Error ? error.message : String(error));
-    return { ok: false, latencyMs: Date.now() - started, message: `gflow 检测失败 · ${detail}` };
+    return {
+      ok: true, latencyMs, message: 'gflow.available',
+      messageParams: { version: info.version ?? '', path: info.path ?? '' },
+    };
+  } catch {
+    return { ok: false, latencyMs: Date.now() - started, message: 'gflow.failed' };
   }
 }
 

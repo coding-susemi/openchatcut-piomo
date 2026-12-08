@@ -15,7 +15,8 @@ import { importCompletedGenerationAssets, pollProjectGenerationJobs, type Genera
 import { createGenerationResumeWake, reconcileProjectGenerationJobs } from '../generate/projectGenerationResume';
 import {
   acknowledgeIngestedGenerationResults, applyGenerationJobReports, listOpenJobs,
-  listTrackedJobs, registerTrackedJob, resetJobRegistryMemory, resumeOpenGenerationJobs,
+  listTrackedJobs, patchTrackedJob, registerTrackedJob, resetJobRegistryMemory, resumeOpenGenerationJobs,
+  subscribeTrackedJobs,
 } from '../persist/jobRegistryStore';
 
 const blocked = Promise.withResolvers<void>();
@@ -207,19 +208,41 @@ try {
     getState: b.target.getState, onAsset: asset => alternateWrites.push(asset), timeoutSeconds: 1,
   });
   assert.equal(alternateWrites.length, 0, 'legacy registry replay must also enforce ownership');
-  // Even a coincidental existing ID in a saved pool must not acknowledge the unverified result.
-  await acknowledgeIngestedGenerationResults(projectB, [{ id: legacyOperationId }]);
-  assert.equal((await listTrackedJobs(projectB))[0]?.resultIngestedAt, undefined);
   assert.equal(getVisualAnalysisJob(legacyOperationId), undefined);
-  console.log('PASS legacy no-projectId initial poll=0 assets, editor replay=0 assets, registry replay=0 assets, no acknowledgement');
+
+  for (const [jobId, resultProjectId] of [['gflow-unscoped', undefined], ['gflow-foreign', projectA]] as const) {
+    await registerTrackedJob({ projectId: projectB, jobId, status: 'succeeded', provider: 'gflow' });
+    await patchTrackedJob(projectB, jobId, { resultAssetId: jobId, resultProjectId });
+  }
+  const savedAssets = [legacyOperationId, 'gflow-unscoped', 'gflow-foreign'].map(id => ({ id }));
+  let acknowledgmentWrites = 0;
+  const unsubscribe = subscribeTrackedJobs(projectB, () => { acknowledgmentWrites++; });
+  try {
+    await Promise.all([
+      acknowledgeIngestedGenerationResults(projectB, savedAssets),
+      acknowledgeIngestedGenerationResults(projectB, savedAssets),
+    ]);
+  } finally {
+    unsubscribe();
+  }
+  assert.ok((await listTrackedJobs(projectB)).find(job => job.jobId === legacyOperationId)?.resultIngestedAt,
+    'a saved legacy asset must be acknowledged even without result ownership metadata');
+  assert.deepEqual((await listOpenJobs(projectB)).map(job => job.jobId).sort(), ['gflow-foreign', 'gflow-unscoped'],
+    'matching saved asset IDs cannot acknowledge gflow results with foreign or missing ownership');
+  assert.equal(acknowledgmentWrites, 1, 'concurrent acknowledgment must write just once');
+  console.log('PASS unscoped legacy replay imports nothing; acknowledgment writes once and rejects unowned gflow results');
 
   const ownedResult = makeTarget();
-  await applyGenerationJobReports(projectB, [{ ...legacyReport, projectId: projectB }]);
+  const ownedAssetId = 'fixture-owned-scoped';
+  await applyGenerationJobReports(projectB, [{
+    ...legacyReport, jobId: ownedAssetId, projectId: projectB,
+    result: { ...legacyReport.result, assetId: ownedAssetId },
+  }]);
   await reconcileProjectGenerationJobs(projectB, ownedResult.target);
   assert.equal(ownedResult.writes.length, 1, 'an explicitly scoped stored report still imports');
-  assert.ok(getVisualAnalysisJob(legacyOperationId), 'editor image import must enqueue visual analysis');
-  await waitForVisualAnalysisJobs([legacyOperationId], 1_000);
-  const analysis = getVisualAnalysisJob(legacyOperationId);
+  assert.ok(getVisualAnalysisJob(ownedAssetId), 'editor image import must enqueue visual analysis');
+  await waitForVisualAnalysisJobs([ownedAssetId], 1_000);
+  const analysis = getVisualAnalysisJob(ownedAssetId);
   assert.equal(analysis?.status, 'succeeded');
   assert.equal(analysis.sampleCount, 1);
   console.log('PASS explicitly scoped editor snapshot: addAsset=1, visual-analysis status=succeeded, sampleCount=1');

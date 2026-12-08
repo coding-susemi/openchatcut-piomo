@@ -48,6 +48,25 @@ async function verifyInstallation(root: string) {
   };
   assert.equal(await resolveGflowExecutable(undefined, discoveryEnv), join(pathDir, exeName));
   assert.equal(await resolveGflowExecutable(undefined, { ...discoveryEnv, PATH: '' }), join(profileBin, exeName));
+  const isolatedProfile = join(root, 'isolated profile');
+  await mkdir(isolatedProfile);
+  const hostExecutable = join(profileBin, exeName);
+  const homeOverrideEnv = {
+    PATH: '', USERPROFILE: isolatedProfile, HOME: isolatedProfile, GFLOW_HOME_DIR: ` ${profile} `,
+  };
+  assert.equal(buildGflowChildEnv(homeOverrideEnv).HOME, profile);
+  assert.equal(await resolveGflowExecutable(hostExecutable, discoveryEnv), hostExecutable);
+  assert.equal(await resolveGflowExecutable(undefined, { ...homeOverrideEnv, PATH: pathDir }), join(pathDir, exeName));
+  assert.equal(await resolveGflowExecutable(undefined, { ...homeOverrideEnv, GFLOW_HOME_DIR: isolatedProfile }), null);
+  assert.equal(await resolveGflowExecutable(undefined, homeOverrideEnv), hostExecutable,
+    'GFLOW_HOME_DIR should expose the host installation even when the process profile is isolated');
+  for (const env of [
+    { UV_TOOL_BIN_DIR: profileBin },
+    { XDG_BIN_HOME: profileBin },
+    { XDG_DATA_HOME: join(profile, '.local', 'share') },
+  ]) {
+    assert.equal(await resolveGflowExecutable(undefined, { ...homeOverrideEnv, GFLOW_HOME_DIR: '', ...env }), hostExecutable);
+  }
   for (const input of [`bad\0${exeName}`, join(root, 'missing', exeName)]) {
     await assert.rejects(resolveGflowExecutable(input), GflowInstallationError);
     const info = await inspectGflowInstallation(input);
@@ -65,7 +84,7 @@ async function verifyInstallation(root: string) {
   assert.deepEqual(await inspectGflowInstallation(node), {
     installed: true, supported: true, path: node, version: process.version.slice(1),
   });
-  console.log('installation: PATH precedence, profile fallback, empty/missing, malformed overrides and Node version verified');
+  console.log('installation: explicit and PATH precedence, uv and profile fallbacks, missing and malformed overrides, and Node version verified');
 }
 
 async function verifyEnvAndArgv(root: string) {

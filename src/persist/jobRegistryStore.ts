@@ -303,8 +303,12 @@ export async function acknowledgeIngestedGenerationResults(
     let changed = false;
     const next = jobs.map((job) => {
       const resultAssetIds = resultAssetIdsOf(job);
+      // Gflow requires explicit ownership; legacy results can rely on the registry's project scope.
+      const ownershipMismatch = job.resultProjectId === undefined
+        ? job.provider === 'gflow'
+        : job.resultProjectId !== projectId;
       if (job.resultIngestedAt !== undefined
-        || job.resultProjectId !== projectId
+        || ownershipMismatch
         || !resultAssetIds.length
         || !resultAssetIds.every((id) => assetIds.has(id))) return job;
       changed = true;
