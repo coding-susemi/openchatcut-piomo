@@ -99,6 +99,16 @@ export async function verify() {
   const preview = () => !!document.querySelector('[data-enhance=apply]');
   try {
     await mount();
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role=tab]')];
+    check(tabs.length === 4, 'all generation modes present');
+    for (const tab of tabs) {
+      tab.click(); await tick(); tab.focus();
+      check(document.activeElement === tab && tab.ariaSelected === 'true', 'mode selected and focused');
+      tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      check(document.activeElement === textarea(), `${tab.textContent}: Tab must focus the generation prompt`);
+    }
+    tabs[0].click(); await tick();
+    log.push('PASS: Tab from each of four selected modes focuses the prompt');
     await input(textarea(), original);
     check(field('[data-credit=balance]').textContent === '123', 'separate live balance');
     check(field('time').getAttribute('datetime') === '2026-12-08T00:00:00Z', 'asOf not fabricated');

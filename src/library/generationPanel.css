@@ -51,8 +51,8 @@
 .cc-gen-modes [role="tab"][aria-selected="true"] {
   background: var(--cc-hover); color: var(--cc-text-strong); font-weight: 600;
 }
-.cc-gen-body { display: grid; min-width: 0; gap: var(--gen-inset); }
-.cc-gen-field { display: grid; gap: var(--gen-unit); min-width: 0; color: var(--cc-text-muted); }
+.cc-gen-body { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--gen-inset); }
+.cc-gen-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gen-unit); min-width: 0; color: var(--cc-text-muted); }
 .cc-gen-field textarea { width: 100%; padding: var(--gen-gap); resize: vertical; }
 .cc-gen-field textarea::placeholder { color: var(--cc-text); opacity: 1; }
 .cc-gen-options {
@@ -62,6 +62,12 @@
 }
 .cc-gen-picker, .cc-gen-status { display: flex; align-items: center; gap: var(--gen-gap); }
 .cc-gen-picker select { flex: 1; }
+@container library-panel (max-width: 390px) {
+  .cc-gen-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cc-gen-picker { flex-wrap: wrap; }
+  .cc-gen-picker select { flex: 1 1 12em; }
+  .cc-gen-credit-row { align-items: start; }
+}
 .cc-gen-approval { display: flex; align-items: center; gap: var(--gen-gap); min-height: var(--gen-control); cursor: pointer; }
 .cc-gen-approval input { flex: none; margin: 0; accent-color: var(--cc-select); }
 .cc-gen-status {

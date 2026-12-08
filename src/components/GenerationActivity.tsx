@@ -115,7 +115,7 @@ export function GenerationActivity({ projectId, onResume }: GenerationActivityPr
             aria-modal="true"
             aria-label={t('生成任务')}
             onClick={(event) => event.stopPropagation()}
-            style={{ position: 'absolute', top: 42, right: 72, width: 'min(460px, calc(100vw - 24px))', maxHeight: 'min(620px, calc(100vh - 64px))', overflow: 'auto', padding: 14, border: `0.5px solid ${theme.border}`, borderRadius: 8, background: theme.panel, boxShadow: '0 18px 48px rgba(0,0,0,0.34)' }}
+            style={{ position: 'absolute', top: 42, right: 'clamp(12px, 100% - 460px - 12px, 72px)', width: 'min(460px, calc(100% - 24px))', maxHeight: 'min(620px, calc(100vh - 64px))', overflow: 'auto', padding: 14, border: `0.5px solid ${theme.border}`, borderRadius: 8, background: theme.panel, boxShadow: '0 18px 48px rgba(0,0,0,0.34)' }}
           >
             <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
               <div>

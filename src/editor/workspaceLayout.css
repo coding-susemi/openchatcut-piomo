@@ -1,0 +1,22 @@
+.cc-editor-shell { display: grid; overflow: hidden; }
+
+/* The resizable desktop tracks have no useful minimum at phone widths.
+   Stack the real panes instead; the library keeps its own panel/grid scroller. */
+@media (max-width: 600px) {
+  .cc-editor-shell {
+    --workspace-toolbar-height: 41px;
+    --workspace-pane-height: 60dvh;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .cc-editor-shell > .cc-topbar { flex: 0 0 content; min-height: var(--workspace-toolbar-height); }
+  /* Wrapping keeps anchored menus outside the toolbar's bounds visible. */
+  .cc-editor-shell .cc-topbar-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .cc-workspace-divider { display: none; }
+  .cc-workspace-library, .cc-preview-workspace, .cc-workspace-timeline, .cc-editor-shell > .cc-chat-panel {
+    flex: 0 0 var(--workspace-pane-height);
+  }
+  .cc-editor-shell > .cc-chat-panel { order: 1; }
+  .cc-editor-shell > .cc-chat-panel.collapsed { flex-basis: auto; }
+}

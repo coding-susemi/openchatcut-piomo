@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 import { useT } from '../i18n/locale';
 import { GenerationModes, GenerationPanelControls } from './GenerationPanelControls';
 import { GenerationCreditBar } from './GenerationCreditBar';
@@ -55,6 +55,7 @@ export function GenerationPanelView({ panel, renderCreditControls, renderEnhance
 } & Pick<GenerationPanelProps, 'renderCreditControls' | 'renderEnhanceControls'>) {
   const t = useT();
   const id = useId();
+  const prompt = useRef<HTMLTextAreaElement>(null);
   const credits = useGenerationBalance(panel.cap.status, panel.cap.ready ? undefined : panel.refresh);
   const { draft: d, edit } = panel;
   const image = d.mode === 'broll';
@@ -63,13 +64,22 @@ export function GenerationPanelView({ panel, renderCreditControls, renderEnhance
   const balanceReady = !!credits.current && (image || credits.current.balance > 0);
   const guarded = { ...panel, canApprove: panel.canApprove && balanceReady,
     canSubmit: panel.canSubmit && balanceReady, submit: async () => { if (balanceReady) await panel.submit(); } };
-  return <section className="cc-generation-panel" aria-label={t('AI 生成')}>
+  return <section className="cc-generation-panel" aria-label={t('AI 生成')}
+    onKeyDown={event => {
+      if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+      // Keep Tab local to the form instead of invoking the editor's ask-AI shortcut.
+      event.stopPropagation();
+      if (!event.shiftKey && event.target instanceof HTMLElement && event.target.matches('[role="tab"]')) {
+        event.preventDefault();
+        prompt.current?.focus();
+      }
+    }}>
     <GenerationCreditStyles />
     <GenerationModes panel={panel} controlsId={id} />
     <div id={id} role="tabpanel" aria-labelledby={`${id}-${d.mode}`} className="cc-gen-body">
       <GenerationStatus panel={panel} />
       <label className="cc-gen-field">{t('提示词')}
-        <textarea rows={3} placeholder={t('描述画面中的主体、动作和环境')}
+        <textarea ref={prompt} rows={3} placeholder={t('描述画面中的主体、动作和环境')}
           value={d.prompt} disabled={panel.locked} onChange={e => edit({ prompt: e.target.value })} />
       </label>
       {renderEnhanceControls ? renderEnhanceControls(guarded) :
