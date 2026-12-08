@@ -82,3 +82,32 @@ export async function submitImage(args: SubmitImageArgs, state: TimelineState): 
     height: result.height,
   }));
 }
+
+export interface SubmitGflowImageArgs {
+  projectId: string;
+  operationId?: string;
+  gflowModel?: 'nano2' | 'nano-pro' | 'nano2-lite' | 'image4';
+  prompt: string;
+  name?: string;
+  aspectRatio?: '16:9' | '9:16' | '1:1' | '4:3' | '3:4';
+}
+
+export interface GflowImageSubmission {
+  operationId: string;
+  jobId: string;
+  status: 'queued';
+}
+
+export async function submitGflowImage(args: SubmitGflowImageArgs): Promise<GflowImageSubmission> {
+  const response = await fetch('/generate/image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...args, model: 'gflow' }),
+  });
+  const result = await response.json().catch(() => ({})) as Partial<GflowImageSubmission> & { error?: string };
+  if (!response.ok) throw new Error(result.error ?? `image generation failed (${response.status})`);
+  if (response.status !== 202 || !result.operationId || !result.jobId || result.status !== 'queued') {
+    throw new Error('gflow image generation returned an invalid job submission');
+  }
+  return { operationId: result.operationId, jobId: result.jobId, status: result.status };
+}

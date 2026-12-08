@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
-import { TERMINAL } from './generation-job-types.ts';
+import { readReceipt } from '../gflow/receipt-store.ts';
+import { gflowArtifactUnavailable, gflowReceiptFailure, gflowReceiptResult, recoverGflowReceipt } from './gflow-generation.ts';
+import { AWAITING_GFLOW_PROVIDER, TERMINAL, isGflowAwaitingProvider } from './generation-job-types.ts';
 import type { GenerationJob } from './generation-job-types.ts';
 import { jobs } from './generation-job-store.ts';
 import {
@@ -55,6 +57,7 @@ interface ProgressRequest {
   target?: string;
   jobIds?: string[] | string;
   timeoutSeconds?: number;
+  projectId?: string;
 }
 
 async function readJson(req: IncomingMessage): Promise<ProgressRequest> {
@@ -76,7 +79,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 }
 
 function parseJobIds(value: ProgressRequest['jobIds']): string[] {
-  const ids = Array.isArray(value) ? value : String(value ?? '').split(',');
+  if (value !== undefined && typeof value !== 'string' && !Array.isArray(value)) throw new Error('invalid jobIds');
+  const ids = Array.isArray(value) ? value : (value ?? '').split(',');
+  if (ids.some((id) => typeof id !== 'string')) throw new Error('invalid jobIds');
   return [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
 }
 
@@ -84,6 +89,7 @@ function report(job: GenerationJob, action: ProgressRequest['action']) {
   return {
     jobId: job.id,
     operationId: job.id,
+    projectId: job.params.projectId,
     status: job.status,
     progress: job.progress,
     phase: job.phase,
@@ -112,6 +118,63 @@ function report(job: GenerationJob, action: ProgressRequest['action']) {
   };
 }
 
+function visibleJob(jobId: string, projectId?: string) {
+  const job = jobs.get(jobId);
+  return job && (!projectId || job.params.projectId === undefined || job.params.projectId === projectId) ? job : undefined;
+}
+
+async function reportReceipt(operationId: string, input: ProgressRequest, job?: GenerationJob) {
+  let receipt = readReceipt(operationId);
+  const projectId = input.projectId;
+  if (!receipt || (projectId !== undefined && receipt.projectId !== projectId)) {
+    return { jobId: operationId, operationId, status: 'not_found', error: 'generation job not found' };
+  }
+  if (!job && input.action !== 'params' && receipt.state === 'dispatch_fenced' && receipt.mediaId) {
+    try {
+      receipt = await recoverGflowReceipt(receipt);
+    } catch (error) {
+      // A transient inability to check the provider does not invalidate the durable media ID.
+      console.warn(`[generate:progress] Gflow recovery check failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  const base = {
+    ...(job ? report(job, input.action) : {}),
+    jobId: operationId, operationId, projectId: receipt.projectId, provider: 'gflow',
+    toolName: `submit_${receipt.kind}`, providerTaskId: receipt.mediaId, receiptState: receipt.state,
+    maxCredits: receipt.maxCredits, progress: 100, result: undefined, results: undefined, resultUrls: undefined,
+  };
+  if (receipt.state === 'dispatch_fenced' && receipt.mediaId) {
+    return { ...base, status: 'running', phase: AWAITING_GFLOW_PROVIDER, progress: Math.min(job?.progress ?? 10, 99),
+      retryClass: 'restart-recoverable', retryable: true, code: undefined, error: undefined };
+  }
+  if (receipt.state === 'completed' && receipt.resultSnapshot) {
+    try {
+      const result = await gflowReceiptResult(receipt, job?.label);
+      return { ...base, status: 'succeeded', phase: 'completed',
+        retryClass: 'none', retryable: undefined, code: undefined, error: undefined,
+        result: Array.isArray(result) ? result[0] : result, resultUrls: [receipt.resultSnapshot.source] };
+    } catch {
+      return { ...base, status: 'failed', phase: 'failed', retryClass: 'provider-terminal', ...gflowArtifactUnavailable() };
+    }
+  }
+  return { ...base, status: 'failed', phase: 'failed', ...gflowReceiptFailure(receipt) };
+}
+
+async function reportProgress(jobId: string, input: ProgressRequest) {
+  const job = visibleJob(jobId, input.projectId);
+  if (!job) return reportReceipt(jobId, input);
+  if (job.provider !== 'gflow') {
+    if (input.action === 'resume') await resumeGenerationJobDownload(jobId);
+    return report(job, input.action);
+  }
+  if (input.action === 'resume' || (input.action !== 'params' && isGflowAwaitingProvider(job))) {
+    await resumeGenerationJobDownload(jobId);
+  }
+  // The cached job result is not proof that the upload is still readable.
+  if (job.status === 'succeeded' && job.result?.kind === 'image') return reportReceipt(jobId, input, job);
+  return report(job, input.action);
+}
+
 const wait = (milliseconds: number) => new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
 
 export function generationProgressPlugin(): Plugin {
@@ -128,6 +191,9 @@ export function generationProgressPlugin(): Plugin {
           await resumeRestoredJobs();
           const input = await readJson(req);
           if (input.target !== 'generation') throw new Error('target must be generation');
+          if (input.projectId !== undefined && (typeof input.projectId !== 'string' || !input.projectId.trim())) {
+            throw new Error('invalid projectId');
+          }
           if (!input.action || !['params', 'status', 'wait', 'resume'].includes(input.action)) throw new Error('action must be params, status, wait, or resume');
           const jobIds = parseJobIds(input.jobIds);
           if (!jobIds.length) throw new Error('jobIds is required');
@@ -137,17 +203,12 @@ export function generationProgressPlugin(): Plugin {
           if (input.action === 'wait') {
             const deadline = Date.now() + timeoutSeconds * 1000;
             while (Date.now() < deadline) {
-              const known = jobIds.map((id) => jobs.get(id));
-              if (known.every((job) => !job || TERMINAL.has(job.status))) break;
+              const known = jobIds.map((id) => visibleJob(id, input.projectId));
+              if (known.every((job) => !job || TERMINAL.has(job.status) || isGflowAwaitingProvider(job))) break;
               await wait(250);
             }
           }
-          if (input.action === 'resume') await Promise.all(jobIds.map((id) => resumeGenerationJobDownload(id)));
-
-          const reports = jobIds.map((id) => {
-            const job = jobs.get(id);
-            return job ? report(job, input.action) : { jobId: id, operationId: id, status: 'not_found', error: 'generation job not found' };
-          });
+          const reports = await Promise.all(jobIds.map((id) => reportProgress(id, input)));
           sendJson(res, 200, { target: 'generation', action: input.action, reports });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);

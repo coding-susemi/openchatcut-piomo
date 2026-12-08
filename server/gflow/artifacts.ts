@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import ffprobe from '@ffprobe-installer/ffprobe';
 import ffmpeg from 'ffmpeg-static';
 import sharp from 'sharp';
-import { uploadDir } from '../media-dir.ts';
+import { resolveUploadFile, uploadDir, uploadNameOfSource } from '../media-dir.ts';
 import type { GflowKind, GflowResultSnapshot } from './receipt-store.ts';
 
 const formats = {
@@ -62,10 +62,24 @@ async function entry(path: string) {
   }
 }
 
+/** Verify a published image without opening or cleaning its private staging directory. */
+export async function verifyPublishedGflowImage(snapshot: GflowResultSnapshot): Promise<void> {
+  const name = uploadNameOfSource(snapshot.source);
+  const file = name && resolveUploadFile(name);
+  const info = file ? await entry(file) : undefined;
+  if (!file || !info?.isFile() || !info.size) throw new Error('Missing or unsafe published Gflow image');
+  await probeMedia(file, 'image');
+}
+
 /** Private sibling of the final upload: rename stays on one filesystem. All paths
  * derive from the operation ID, never from the provider's media ID or file name. */
 export class GflowArtifacts {
-  constructor(private readonly root = uploadDir(), private readonly probe = probeMedia) {}
+  private readonly root: string;
+  private readonly probe: typeof probeMedia;
+  constructor(root = uploadDir(), probe = probeMedia) {
+    this.root = root;
+    this.probe = probe;
+  }
 
   private stem(id: string) {
     return `gflow-${createHash('sha256').update(id).digest('hex')}`;

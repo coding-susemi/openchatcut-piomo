@@ -2,6 +2,9 @@
 // source ceiling. The provider runners are passed in, so the dependency stays
 // one-way: video.ts imports this module and this module never imports video.ts.
 import { getKey } from '../keystore.ts';
+import { gflowStrictZeroSpend } from './gflow-generation.ts';
+import type { GflowProcessRunner } from '../gflow/types.ts';
+import type { GflowVideoRequest } from '../gflow/requests.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ViteDevServer } from 'vite';
 import {
@@ -14,11 +17,12 @@ import {
 } from './generation-jobs.ts';
 import { materializeVideoReferences, ServerReferencePreflightError } from './video-media.ts';
 import {
-  validateVideoRequest, validateSavedVideoRequest,
+  validateGflowVideo, validateVideoRequest, validateSavedVideoRequest,
   type ValidVideoRequest, type VideoRequest,
 } from './video-validation.ts';
 
 export interface VideoOptions {
+  gflowRunner?: GflowProcessRunner;
   seedanceBaseUrl: string;
   seedanceApiKey: string;
   seedanceModel: string;
@@ -47,6 +51,7 @@ export interface VideoOptions {
 
 /** The provider-side operation runner the route layer delegates to. */
 export interface VideoJobRunner {
+  queueGflow?: (raw: VideoRequest, input: GflowVideoRequest) => ReturnType<typeof createGenerationJob>;
   expectedResultCount: (input: Pick<ValidVideoRequest, 'model' | 'returnLastFrame'>) => number;
   run: (
     operationId: string,
@@ -111,6 +116,13 @@ export function registerVideoRoute(server: ViteDevServer, options: VideoOptions,
     if (req.method !== 'POST') { sendJson(res, 405, { error: 'method not allowed — use POST' }); return; }
     try {
       const raw = await readJson(req);
+      if (raw.model === 'gflow') {
+        if (!runner.queueGflow) throw new Error('gflow video is not configured');
+        // The browser already maps asset references to upload URLs. Do not invoke
+        // generic materialization (which accepts timeline slices) on this path.
+        sendJson(res, 202, await runner.queueGflow(raw, validateGflowVideo(raw, gflowStrictZeroSpend())));
+        return;
+      }
       if (raw.model === 'fal' && !raw.falModel) raw.falModel = getKey('FAL_VIDEO_MODEL').trim() || undefined;
       const input = validateVideoRequest(await materializeVideoReferences(raw));
       // Persist the resolved choice so settings changes cannot redirect a retry.

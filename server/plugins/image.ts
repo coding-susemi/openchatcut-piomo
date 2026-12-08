@@ -1,6 +1,8 @@
 import { generateFalCatalogImage } from './fal-client.ts';
 import { getKey } from '../keystore.ts';
-import { validateImageRequest, type ImageRequest } from './image-validation.ts';
+import { validateGflowImage, validateImageRequest, type ImageRequest } from './image-validation.ts';
+import { queueGflowGeneration, registerGflowJobResumer } from './gflow-generation.ts';
+import type { GflowProcessRunner } from '../gflow/types.ts';
 import { proxyDispatcher } from '../outbound-proxy.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -33,6 +35,7 @@ const fetchWithProxy = (url: RequestInfo | URL, init?: FetchInit): Promise<Respo
   fetch(url, { ...init, dispatcher: proxyDispatcher() } as RequestInit);
 
 interface ImagePluginOptions {
+  gflowRunner?: GflowProcessRunner;
   baseUrl: string;
   apiKey: string;
   geminiBaseUrl: string;
@@ -219,6 +222,7 @@ async function saveImage(image: ProviderImage, fallbackExt: string): Promise<str
 }
 
 export function imageGenerationPlugin(options: ImagePluginOptions): Plugin {
+  registerGflowJobResumer('image', options.gflowRunner);
   return {
     name: 'openchatcut-image-generation',
     configureServer(server) {
@@ -226,6 +230,10 @@ export function imageGenerationPlugin(options: ImagePluginOptions): Plugin {
         if (req.method !== 'POST') { sendJson(res, 405, { error: 'method not allowed — use POST' }); return; }
         try {
           const raw = await readJson(req);
+          if (raw.model === 'gflow') {
+            sendJson(res, 202, await queueGflowGeneration('image', raw, validateGflowImage(raw), options.gflowRunner));
+            return;
+          }
           if (raw.model === 'fal' && !raw.falModel) raw.falModel = getKey('FAL_IMAGE_MODEL').trim() || undefined;
           const input = validateImageRequest(raw);
           const {

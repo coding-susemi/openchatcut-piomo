@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { readReceipt, type GflowReceipt } from '../gflow/receipt-store.ts';
 import { ResultDownloadError } from './result-download.ts';
 import {
+  AWAITING_GFLOW_PROVIDER,
+  GflowJobPendingRecovery,
   TERMINAL,
   acceptanceOf,
   makeAcceptanceWaiter,
+  isGflowAwaitingProvider,
   mergeGenerationResultUrls,
   requireGenerationResultUrls,
   setGenerationResultUrlAt,
@@ -145,8 +149,17 @@ async function runGenerationJob(job: GenerationJob, task: GenerationJobTask, opt
     completeGenerationJob(job, returned);
     job.acceptance?.resolve(acceptanceOf(job));
   } catch (error) {
-    failGenerationJob(job, error);
-    job.acceptance?.reject(error instanceof Error ? error : new Error(String(error)));
+    if (job.provider === 'gflow' && error instanceof GflowJobPendingRecovery) {
+      job.phase = AWAITING_GFLOW_PROVIDER;
+      job.retryClass = 'restart-recoverable';
+      job.retryable = true;
+      job.providerTaskId = error.mediaId;
+      job.timestamps.acceptedAt ??= Date.now();
+      job.acceptance?.resolve(acceptanceOf(job));
+    } else {
+      failGenerationJob(job, error);
+      job.acceptance?.reject(error instanceof Error ? error : new Error(String(error)));
+    }
   } finally {
     job.updatedAt = Date.now();
     job.timestamps.updatedAt = job.updatedAt;
@@ -169,7 +182,18 @@ export async function createGenerationJob(
   await cleanOldJobs();
   const id = options.operationId?.trim() || randomUUID();
   const existing = jobs.get(id);
-  if (existing) return { operationId: id, jobId: id, status: 'queued' };
+  if (existing || options.operationId) {
+    const receipt = readReceipt(id);
+    if ((existing && (existing.provider === 'gflow' || options.provider === 'gflow') && (
+      existing.provider !== options.provider || existing.params.projectId !== params.projectId
+      || existing.params.kind !== params.kind || existing.params.fingerprint !== params.fingerprint
+    )) || (receipt && (options.provider !== 'gflow' || receipt.projectId !== params.projectId
+      || receipt.kind !== params.kind || receipt.fingerprint !== params.fingerprint))) {
+      throw new Error('Generation operation identity conflict');
+    }
+    // A same-operation POST after eviction is idempotent; progress owns receipt fallback.
+    if (existing || receipt) return { operationId: id, jobId: id, status: 'queued' };
+  }
   const now = Date.now();
   const job: GenerationJob = {
     id,
@@ -217,22 +241,30 @@ export async function waitForGenerationAcceptance(operationId: string): Promise<
   return job.acceptance.promise;
 }
 
-async function resumeWithRegisteredHandler(job: GenerationJob): Promise<boolean> {
+function recoveryReceipt(job: GenerationJob): GflowReceipt | null {
+  const receipt = readReceipt(job.id);
+  return receipt && receipt.projectId === job.params.projectId && receipt.kind === job.params.kind
+    && receipt.state !== 'prepared' ? receipt : null;
+}
+
+async function resumeWithRegisteredHandler(job: GenerationJob, receipt?: GflowReceipt | null, awaitResult = false): Promise<boolean> {
   const resumer = resumers.get(resumerKey(job.toolName, job.provider));
-  if (!resumer || job.resuming || !job.timestamps.acceptedAt) return false;
+  if (!resumer || job.resuming || (job.provider === 'gflow' ? !receipt : !job.timestamps.acceptedAt)) return false;
+  clearTimeout(job.expiryTimer);
   job.resuming = true;
   job.status = 'queued';
   job.progress = Math.min(job.progress, 99);
   job.phase = 'recovering';
   job.retryClass = 'restart-recoverable';
   await persistJobs();
-  void runGenerationJob(job, (_id, update, registerDownload, registerProviderTask) => (
+  const attempt = runGenerationJob(job, (_id, update, registerDownload, registerProviderTask) => (
     resumer(snapshotOf(job), update, registerDownload, registerProviderTask)
   ), {});
+  if (awaitResult) await attempt;
   return true;
 }
 
-function restoredFailure(job: GenerationJob, code: string, message: string): void {
+function restoredFailure(job: GenerationJob, code: string, message: string, retryable = true): void {
   if (TERMINAL.has(job.status)) return;
   const now = Date.now();
   job.status = 'failed';
@@ -240,14 +272,14 @@ function restoredFailure(job: GenerationJob, code: string, message: string): voi
   job.phase = 'failed';
   job.error = message;
   job.code = code;
-  job.retryable = true;
+  job.retryable = retryable;
   job.retryClass = code === 'submission_unknown' ? 'provider-terminal' : 'provider-retryable';
   job.restored = false;
   job.resuming = false;
   job.updatedAt = now;
   job.timestamps.failedAt = now;
   job.timestamps.updatedAt = now;
-  job.acceptance?.reject(Object.assign(new Error(message), { code, retryable: true }));
+  job.acceptance?.reject(Object.assign(new Error(message), { code, retryable }));
   scheduleExpiry(job);
 }
 
@@ -256,6 +288,14 @@ export async function resumeRestoredJobs(): Promise<void> {
     job.restored && !job.resuming && !TERMINAL.has(job.status)
   ));
   await Promise.all(candidates.map(async (job) => {
+    if (job.provider === 'gflow') {
+      const receipt = recoveryReceipt(job);
+      if (await resumeWithRegisteredHandler(job, receipt)) return;
+      restoredFailure(job, 'submission_unknown',
+        'Gflow submission could not be verified after restart; do not resubmit this operation.', false);
+      await persistJobs();
+      return;
+    }
     if (await resumeWithRegisteredHandler(job)) return;
     const accepted = job.timestamps.acceptedAt !== undefined;
     restoredFailure(
@@ -272,7 +312,8 @@ export async function resumeRestoredJobs(): Promise<void> {
 export async function resumeGenerationJobDownload(jobId: string): Promise<boolean> {
   await initializeGenerationJobs();
   const job = jobs.get(jobId);
-  if (!job || job.status !== 'failed') return false;
+  if (!job || (job.status !== 'failed' && !isGflowAwaitingProvider(job))) return false;
+  if (job.provider === 'gflow') return resumeWithRegisteredHandler(job, recoveryReceipt(job), true);
   if ((!job.resumeDownload || !job.pendingDownloadUrl) && await resumeWithRegisteredHandler(job)) return true;
   if (!job.resumeDownload || !job.pendingDownloadUrl) return false;
   clearTimeout(job.expiryTimer);

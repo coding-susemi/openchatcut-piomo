@@ -3,7 +3,11 @@ import { sourceWindowForTimelineRange } from '../editor/sourceLimit';
 
 export interface SubmitVideoArgs {
   operationId?: string;
-  model: 'seedance2' | 'kling' | 'hailuo' | 'byteplus' | 'grok-imagine-video' | 'ofox' | 'agnes-video' | 'fal' | 'gemini-omni';
+  model: 'seedance2' | 'kling' | 'hailuo' | 'byteplus' | 'grok-imagine-video' | 'ofox' | 'agnes-video' | 'fal' | 'gemini-omni' | 'gflow';
+  projectId?: string;
+  gflowModel?: string;
+  gflowMode?: 't2v' | 'i2v' | 'r2v';
+  maxCredits?: number;
   /** Explicit curated Fal model ID; omitted uses the saved Fal default. */
   falModel?: string;
   prompt?: string;
@@ -186,6 +190,9 @@ export function preflightGenerationReferences(
   if (model === 'hailuo' && (images || videos || audios)) {
     issues.push({ code: 'hailuo_reference_role', model, message: 'hailuo does not support reference arrays; use firstFrame and optional lastFrame' });
   }
+  if (model === 'gflow' && (videos || audios || (images && (firstFrames || lastFrames)))) {
+    issues.push({ code: 'gflow_reference_role', model, message: 'gflow accepts frame anchors or image references, not both, and no video/audio references' });
+  }
   if (model === 'seedance2' || model === 'byteplus') {
     if (lastFrames && (images || videos || audios)) {
       issues.push({ code: 'seedance_last_frame_conflict', model, role: 'last-frame', message: `${model} lastFrame cannot be combined with reference arrays` });
@@ -210,6 +217,9 @@ export function preflightGenerationReferences(
 }
 
 export async function submitVideo(args: SubmitVideoArgs, state: TimelineState): Promise<VideoGenerationSubmission> {
+  if (args.model === 'gflow' && (!args.projectId || !Number.isSafeInteger(args.maxCredits) || Number(args.maxCredits) <= 0)) {
+    throw new Error('gflow requires projectId and a positive integer maxCredits');
+  }
   const firstFrame = args.firstFrame ? resolveReference(args.firstFrame, state, 'image', 'first-frame') : undefined;
   const lastFrame = args.lastFrame ? resolveReference(args.lastFrame, state, 'image', 'last-frame') : undefined;
   const refImages = (args.refImages ?? []).map((ref) => resolveReference(ref, state, 'image', 'reference-image'));

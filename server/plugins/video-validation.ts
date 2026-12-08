@@ -1,11 +1,17 @@
 import { buildFalCatalogVideoRequest } from './fal-catalog-input.ts';
+import { validateGflowVideoRequest, type GflowVideoMode, type GflowVideoRequest } from '../gflow/requests.ts';
 export interface MultiPrompt { prompt: string; duration: number | string; index: number }
 export type VideoResolution = '360p' | '480p' | '512p' | '540p' | '720p' | '768p' | '1080p' | '480P' | '720P' | '768P' | '1080P' | '4k';
 export type KlingVideoReferType = 'feature' | 'base';
 
 export interface VideoRequest {
   operationId?: string;
-  model?: 'seedance2' | 'kling' | 'hailuo' | 'byteplus' | 'grok-imagine-video' | 'ofox' | 'agnes-video' | 'fal' | 'gemini-omni';
+  model?: 'seedance2' | 'kling' | 'hailuo' | 'byteplus' | 'grok-imagine-video' | 'ofox' | 'agnes-video' | 'fal' | 'gemini-omni' | 'gflow';
+  projectId?: string;
+  gflowModel?: string;
+  gflowMode?: GflowVideoMode;
+  maxCredits?: number;
+  count?: 1;
   /** Explicit curated Fal model ID; omitted uses the saved Fal default. */
   falModel?: string;
   prompt?: string;
@@ -34,6 +40,22 @@ export interface VideoRequest {
   priority?: number;
   multiPrompts?: MultiPrompt[];
   shotType?: 'customize' | 'intelligence';
+}
+
+export function validateGflowVideo(input: VideoRequest, strictZeroSpend: boolean): GflowVideoRequest {
+  const mode = input.gflowMode === undefined
+    ? input.firstFramePath !== undefined ? 'i2v' : input.refImagePaths?.length ? 'r2v' : 't2v'
+    : input.gflowMode;
+  const value = {
+    mode, model: input.gflowModel, aspect: input.ratio === undefined ? '16:9' : input.ratio, prompt: input.prompt,
+    durationSeconds: input.durationSeconds, count: input.count, maxCredits: input.maxCredits,
+    initialFrame: input.firstFramePath, endFrame: input.lastFramePath,
+    refImages: input.refImagePaths, refVideos: input.refVideoPaths, refAudios: input.refAudioPaths,
+  };
+  const checked = validateGflowVideoRequest(value, strictZeroSpend);
+  if (!checked.ok) throw new Error(checked.error.messageKey);
+  return { ...value, aspect: checked.value.aspect, prompt: checked.value.prompt,
+    durationSeconds: checked.value.duration, maxCredits: checked.value.requested, count: 1 };
 }
 
 export interface ValidVideoRequest extends Omit<VideoRequest, 'model' | 'prompt' | 'durationSeconds' | 'ratio' | 'refImagePaths' | 'refVideoPaths' | 'refAudioPaths'> {

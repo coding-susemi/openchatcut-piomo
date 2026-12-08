@@ -26,6 +26,7 @@ import {
 } from './video-validation.ts';
 export { hailuoApiResolution, seedanceApiResolution, validateVideoRequest } from './video-validation.ts';
 import { registerVideoJobResumers, registerVideoRoute, type VideoOptions } from './video-routes.ts';
+import { queueGflowGeneration, registerGflowJobResumer } from './gflow-generation.ts';
 // Attach the configured outbound proxy through undici.
 type FetchInit = Parameters<typeof fetch>[1] & { dispatcher?: unknown };
 const fetchWithProxy = (url: RequestInfo | URL, init?: FetchInit): Promise<Response> =>
@@ -346,7 +347,12 @@ async function runVideoOperation(
   return download();
 }
 export function videoGenerationPlugin(options: VideoOptions): Plugin {
-  const runner = { expectedResultCount: expectedVideoResultCount, run: runVideoOperation };
+  const runner = {
+    expectedResultCount: expectedVideoResultCount, run: runVideoOperation,
+    queueGflow: (raw: Parameters<typeof queueGflowGeneration>[1], input: Parameters<typeof queueGflowGeneration>[2]) =>
+      queueGflowGeneration('video', raw, input, options.gflowRunner),
+  };
+  registerGflowJobResumer('video', options.gflowRunner);
   registerVideoJobResumers(options, runner);
   return {
     name: 'openchatcut-video-generation',

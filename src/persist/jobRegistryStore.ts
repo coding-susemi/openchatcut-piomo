@@ -401,6 +401,7 @@ export async function resumeOpenGenerationJobs(
     while (pending.size && Date.now() <= deadline) {
       const remainingSeconds = Math.max(0, (deadline - Date.now()) / 1000);
       const result = await trackGenerationProgress({
+        projectId,
         action: resumeAttempt ? 'resume' : 'wait',
         jobIds: [...pending.keys()],
         timeoutSeconds: Math.min(2, remainingSeconds),

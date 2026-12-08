@@ -6,6 +6,7 @@ import {
 import { GENERATION_JOBS_KV_KEY } from '../storage/sqlite-migration.ts';
 import {
   TERMINAL,
+  isGflowAwaitingProvider,
   acceptanceOf,
   makeAcceptanceWaiter,
   mergeGenerationResultUrls,
@@ -134,8 +135,13 @@ export function normalizeRetentionMs(value: number | undefined): number {
   return Number.isFinite(value) && Number(value) >= 0 ? Number(value) : MAX_JOB_AGE_MS;
 }
 
+function canEvict(job: GenerationJob, retentionExpiry: boolean): boolean {
+  // A parked gflow job can be evicted because its spend fence and media ID live in SQLite.
+  return TERMINAL.has(job.status) || (retentionExpiry && isGflowAwaitingProvider(job) && !!job.providerTaskId);
+}
+
 export function scheduleExpiry(job: GenerationJob, retryMs?: number): void {
-  if (!TERMINAL.has(job.status)) return;
+  if (!canEvict(job, true)) return;
   clearTimeout(job.expiryTimer);
   const remaining = retryMs ?? Math.max(0, job.retentionMs - (Date.now() - job.updatedAt));
   job.expiryTimer = setTimeout(() => { void evictTerminalJob(job.id, true); }, remaining);
@@ -155,7 +161,7 @@ async function retentionBlocked(job: GenerationJob): Promise<boolean> {
 
 export async function evictTerminalJob(jobId: string, retentionExpiry = false): Promise<boolean> {
   const job = jobs.get(jobId);
-  if (!job || !TERMINAL.has(job.status)) return false;
+  if (!job || !canEvict(job, retentionExpiry)) return false;
   const cleanup = job.cleanupPolicy
     ? cleanupPolicyHandlers.get(job.cleanupPolicy)
     : job.cleanupResult;
@@ -167,6 +173,7 @@ export async function evictTerminalJob(jobId: string, retentionExpiry = false): 
     if (retentionExpiry) scheduleExpiry(job, 60_000);
     return false;
   }
+  if (jobs.get(jobId) !== job || !canEvict(job, retentionExpiry)) return false;
   if (job.results?.length && cleanup) {
     try {
       await Promise.all(job.results.map((result) => cleanup(result)));
@@ -188,6 +195,6 @@ export async function evictTerminalJob(jobId: string, retentionExpiry = false): 
 
 export async function cleanOldJobs(): Promise<void> {
   const cutoff = Date.now() - MAX_JOB_AGE_MS;
-  const expired = [...jobs.values()].filter((job) => TERMINAL.has(job.status) && job.updatedAt < cutoff);
+  const expired = [...jobs.values()].filter((job) => canEvict(job, true) && job.updatedAt < cutoff);
   await Promise.all(expired.map((job) => evictTerminalJob(job.id, true)));
 }

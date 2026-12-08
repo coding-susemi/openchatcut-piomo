@@ -4,6 +4,20 @@ export type GenerationJobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 export type GenerationRetryClass = 'none' | 'provider-retryable' | 'provider-terminal' | 'download-retryable' | 'restart-recoverable';
 export type GenerationCleanupPolicy = 'server-export';
 
+export const AWAITING_GFLOW_PROVIDER = 'awaiting_provider';
+
+export class GflowJobPendingRecovery extends Error {
+  readonly mediaId: string;
+  constructor(mediaId: string) {
+    super('Gflow media is still awaiting recovery.');
+    this.mediaId = mediaId;
+  }
+}
+
+export function isGflowAwaitingProvider(job: Pick<GenerationJob, 'provider' | 'status' | 'phase'>): boolean {
+  return job.provider === 'gflow' && job.status === 'running' && job.phase === AWAITING_GFLOW_PROVIDER;
+}
+
 export interface GenerationResult {
   assetId: string;
   kind: 'audio' | 'video' | 'image';

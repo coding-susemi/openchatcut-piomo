@@ -4,6 +4,7 @@ import { isComplete, type JobReportBase } from '../agent/progress/job-model';
 export interface TrackGenerationProgressArgs {
   action: 'params' | 'status' | 'wait' | 'resume';
   jobIds: string[];
+  projectId?: string;
   timeoutSeconds?: number;
 }
 
@@ -20,6 +21,9 @@ export interface GenerationJobResult {
 export interface GenerationJobReport extends JobReportBase<'queued' | 'running' | 'succeeded' | 'failed' | 'not_found'> {
   jobId: string;
   operationId?: string;
+  projectId?: string;
+  receiptState?: 'prepared' | 'dispatch_fenced' | 'completed' | 'failed' | 'submission_unknown';
+  maxCredits?: number;
   params?: Record<string, unknown>;
   label?: string;
   toolName?: string;

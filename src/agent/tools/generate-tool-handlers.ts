@@ -256,12 +256,13 @@ async function trackProgressHandler(args: GenerateArgs, ctx: AgentContext): Prom
   const action = args.action as 'params' | 'status' | 'wait' | 'resume';
   if (!['params', 'status', 'wait', 'resume'].includes(action)) return { error: 'action must be params, status, wait, or resume' };
   const jobIds = String(args.jobIds ?? '').split(',').map((id) => id.trim()).filter(Boolean);
+  const projectId = ctx.getProjectId?.();
   const result = await trackGenerationProgress({
     action,
     jobIds,
+    projectId,
     timeoutSeconds: typeof args.timeoutSeconds === 'number' ? args.timeoutSeconds : undefined,
   }, ctx.getState());
-  const projectId = ctx.getProjectId?.();
   if (projectId) await applyGenerationJobReports(projectId, result.reports);
   result.completedAssets.forEach((asset) => addAsset(ctx, asset));
   return {

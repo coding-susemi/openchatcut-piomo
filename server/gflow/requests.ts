@@ -60,6 +60,7 @@ interface BuildContext {
 interface UploadContext {
   readonly runtimeProfile?: RuntimeProfile;
   readonly configuredMediaDir?: string;
+  readonly uploadUrlsOnly?: boolean;
 }
 
 export interface GflowVideoBuildContext extends BuildContext, UploadContext {
@@ -87,6 +88,7 @@ function samePath(left: string, right: string): boolean {
 function resolveInputUpload(source: unknown, context: UploadContext): string | null {
   if (!isText(source)) return null;
   const byUrl = source.startsWith('/media/uploads/');
+  if (context.uploadUrlsOnly && !byUrl) return null;
   const name = byUrl ? uploadNameOfSource(source) : isAbsolute(source) ? basename(source) : null;
   if (!name || !isSafeUploadName(name) || name.includes(':') || /[. ]$/.test(name)) return null;
   try {
@@ -124,7 +126,7 @@ export function buildGflowImageRequest(input: unknown, context: BuildContext): V
   if (!isChoice(IMAGE_MODELS, model)) return invalid('invalidModel');
   if (!isChoice(IMAGE_ASPECTS, input.aspect)) return invalid('invalidAspect');
   if (input.count !== undefined && input.count !== 1) return invalid('invalidCount');
-  if (!isText(input.prompt)) return invalid('invalidPrompt');
+  if (!isText(input.prompt) || input.prompt.includes('\0')) return invalid('invalidPrompt');
   return { ok: true, value: { model, argv: [
     'image', 't2i', '--model', model, '--aspect', input.aspect, '--count', '1',
     '--out', context.outDir, '--json', ...profileArgs(context), '--', input.prompt.trim(),
@@ -136,23 +138,27 @@ function readRefs(value: unknown): readonly string[] | null {
   return Array.isArray(value) && value.every(isText) ? value : null;
 }
 
-export function buildGflowVideoRequest(input: unknown, context: GflowVideoBuildContext): ValidationResult<{
-  readonly argv: readonly string[]; readonly maxCredits: number; readonly model: string;
-}> {
+function validateVideo(
+  input: unknown,
+  context: UploadContext & { strictZeroSpend?: boolean; models?: GflowModels },
+) {
   if (context.strictZeroSpend || process.env.GFLOW_STRICT_ZERO_SPEND === '1') return invalid('strictZeroSpend');
   if (!isRecord(input)) return invalid('invalidRequest');
   const mode = input.mode;
   if (mode !== 't2v' && mode !== 'i2v' && mode !== 'r2v') return invalid('invalidMode');
-  const model = input.model === undefined ? context.models.video.defaultModel
-    : isText(input.model) ? resolveModelAlias(context.models.video, input.model) : undefined;
-  if (!model) return invalid('invalidModel');
-  if (!isChoice(VIDEO_ASPECTS, input.aspect) || !context.models.video.aspects.includes(input.aspect)) {
+  if (input.model !== undefined && (!isText(input.model) || !/^[a-z0-9][a-z0-9.-]*$/.test(input.model))) {
+    return invalid('invalidModel');
+  }
+  const model = !context.models ? undefined : input.model === undefined ? context.models.video.defaultModel
+    : resolveModelAlias(context.models.video, input.model);
+  if (context.models && !model) return invalid('invalidModel');
+  if (!isChoice(VIDEO_ASPECTS, input.aspect) || (context.models && !context.models.video.aspects.includes(input.aspect))) {
     return invalid('invalidAspect');
   }
   if (input.count !== undefined && input.count !== 1) return invalid('invalidCount');
-  if (!isText(input.prompt)) return invalid('invalidPrompt');
+  if (!isText(input.prompt) || input.prompt.includes('\0')) return invalid('invalidPrompt');
   const duration = input.durationSeconds;
-  if (!isPositiveInteger(duration) || !model.durations.includes(duration)) return invalid('invalidDuration');
+  if (!isPositiveInteger(duration) || (model && !model.durations.includes(duration))) return invalid('invalidDuration');
 
   const refs = readRefs(input.refImages);
   const videoRefs = readRefs(input.refVideos);
@@ -168,10 +174,9 @@ export function buildGflowVideoRequest(input: unknown, context: GflowVideoBuildC
   if (mode === 'i2v' && !initial) return invalid('initialFrameRequired');
   if (mode === 'r2v' && !refs.length) return invalid('referencesRequired');
   if (mode !== 'r2v' && refs.length) return invalid('referencesNotAllowed');
-  if (model.refCap !== undefined && refs.length > model.refCap) return invalid('invalidReferences');
+  if (model?.refCap !== undefined && refs.length > model.refCap) return invalid('invalidReferences');
 
-  const cap = capVideoCredits(input.maxCredits, context.configuredCap, context.balance);
-  if (!cap.ok) return cap;
+  if (!isPositiveInteger(input.maxCredits)) return invalid('invalidMaxCredits');
   const attachments: string[] = [];
   for (const [flag, source] of [
     ...(initial ? [['--initial-frame', input.initialFrame] as const] : []),
@@ -182,9 +187,28 @@ export function buildGflowVideoRequest(input: unknown, context: GflowVideoBuildC
     if (!file) return invalid('invalidUpload');
     attachments.push(flag, file);
   }
+  return { ok: true as const, value: {
+    mode, model, duration, prompt: input.prompt.trim(), aspect: input.aspect, requested: input.maxCredits, attachments,
+  } };
+}
+
+/** Validate renderer inputs before queuing; the submitter rechecks against the live catalog. */
+export function validateGflowVideoRequest(input: unknown, strictZeroSpend: boolean) {
+  return validateVideo(input, { strictZeroSpend, uploadUrlsOnly: true });
+}
+
+export function buildGflowVideoRequest(input: unknown, context: GflowVideoBuildContext): ValidationResult<{
+  readonly argv: readonly string[]; readonly maxCredits: number; readonly model: string;
+}> {
+  const checked = validateVideo(input, context);
+  if (!checked.ok) return checked;
+  const { mode, model, duration, prompt, aspect, requested, attachments } = checked.value;
+  if (!model) return invalid('invalidModel');
+  const cap = capVideoCredits(requested, context.configuredCap, context.balance);
+  if (!cap.ok) return cap;
   return { ok: true, value: { model: model.alias, maxCredits: cap.value, argv: [
-    'video', mode, '--model', model.alias, '--aspect', input.aspect, '--duration', String(duration),
+    'video', mode, '--model', model.alias, '--aspect', aspect, '--duration', String(duration),
     '--count', '1', '--max-credits', String(cap.value), '--out-dir', context.outDir,
-    '--json', ...profileArgs(context), ...attachments, '--', input.prompt.trim(),
+    '--json', ...profileArgs(context), ...attachments, '--', prompt,
   ] } };
 }

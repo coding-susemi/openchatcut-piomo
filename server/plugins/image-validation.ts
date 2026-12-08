@@ -1,6 +1,7 @@
 // Image request validation, split out of image.ts to stay under the 500-line
 // source ceiling. Pure functions only: no network, no disk.
 import { buildFalCatalogImageRequest, type FalCatalogInput } from './fal-catalog-input.ts';
+import { buildGflowImageRequest, type GflowImageRequest } from '../gflow/requests.ts';
 
 const ASPECTS = new Set(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '4:5', '5:4', '21:9']);
 const SIZES = new Set(['512px', '1K', '2K', '4K']);
@@ -12,6 +13,10 @@ const INPUT_FIDELITIES = new Set(['low', 'high']);
 
 export interface ImageRequest {
   model?: string;
+  operationId?: string;
+  projectId?: string;
+  name?: string;
+  gflowModel?: string;
   falModel?: string;
   prompt?: string;
   aspectRatio?: string;
@@ -30,6 +35,19 @@ export interface ImageRequest {
   seed?: number;
   /** MiniMax image-01 only: prompt_optimizer (official default false). */
   promptOptimizer?: boolean;
+}
+
+export function validateGflowImage(input: ImageRequest): GflowImageRequest {
+  if (input.referencePaths !== undefined && (!Array.isArray(input.referencePaths) || input.referencePaths.length)
+    || input.maskPath !== undefined || input.width !== undefined || input.height !== undefined) {
+    throw new Error('gflow image is text-to-image only; use aspectRatio for framing');
+  }
+  const aspect = input.aspectRatio === undefined ? '16:9' : input.aspectRatio;
+  const checked = buildGflowImageRequest({
+    model: input.gflowModel, aspect, prompt: input.prompt, count: input.count,
+  }, { outDir: '' });
+  if (!checked.ok) throw new Error(checked.error.messageKey);
+  return { model: checked.value.model, aspect: aspect as GflowImageRequest['aspect'], prompt: input.prompt!.trim(), count: 1 };
 }
 
 export interface ValidImageRequest {
