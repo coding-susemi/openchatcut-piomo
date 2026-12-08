@@ -1,6 +1,10 @@
 import { useId, type ReactNode } from 'react';
 import { useT } from '../i18n/locale';
 import { GenerationModes, GenerationPanelControls } from './GenerationPanelControls';
+import { GenerationCreditBar } from './GenerationCreditBar';
+import { useGenerationBalance } from './useGenerationBalance';
+import { GenerationEnhanceBar } from './GenerationEnhanceBar';
+import { GenerationCreditStyles } from './GenerationCreditStyles';
 import { allowedMode } from './generationPanelModel';
 import { useGenerationPanel, type GenerationPanelOptions, type GenerationPanelController } from './useGenerationPanel';
 
@@ -51,9 +55,16 @@ export function GenerationPanelView({ panel, renderCreditControls, renderEnhance
 } & Pick<GenerationPanelProps, 'renderCreditControls' | 'renderEnhanceControls'>) {
   const t = useT();
   const id = useId();
+  const credits = useGenerationBalance(panel.cap.status, panel.cap.ready ? undefined : panel.refresh);
   const { draft: d, edit } = panel;
   const image = d.mode === 'broll';
+  // An old balance may still be displayed after a failed refresh, never used
+  // for consent. The server independently rechecks the balance before dispatch.
+  const balanceReady = !!credits.current && (image || credits.current.balance > 0);
+  const guarded = { ...panel, canApprove: panel.canApprove && balanceReady,
+    canSubmit: panel.canSubmit && balanceReady, submit: async () => { if (balanceReady) await panel.submit(); } };
   return <section className="cc-generation-panel" aria-label={t('AI 生成')}>
+    <GenerationCreditStyles />
     <GenerationModes panel={panel} controlsId={id} />
     <div id={id} role="tabpanel" aria-labelledby={`${id}-${d.mode}`} className="cc-gen-body">
       <GenerationStatus panel={panel} />
@@ -61,16 +72,12 @@ export function GenerationPanelView({ panel, renderCreditControls, renderEnhance
         <textarea rows={3} placeholder={t('描述画面中的主体、动作和环境')}
           value={d.prompt} disabled={panel.locked} onChange={e => edit({ prompt: e.target.value })} />
       </label>
-      {renderEnhanceControls?.(panel)}
+      {renderEnhanceControls ? renderEnhanceControls(guarded) :
+        <GenerationEnhanceBar key={`${d.revision}:${panel.locked}`} draft={d} edit={edit} locked={panel.locked} />}
       <GenerationPanelControls panel={panel} />
-      {renderCreditControls ? renderCreditControls(panel) : !image &&
-        <label className="cc-gen-approval">
-          <input type="checkbox" checked={d.approved} disabled={!panel.canApprove}
-            onChange={e => panel.approve(e.target.checked)} />
-          {t('允许本次最多使用 {n} 个 Flow 视频积分', { n: d.maxCredits })}
-        </label>}
-      <button className="cc-gen-submit" type="button" disabled={!panel.canSubmit}
-        onClick={() => { void panel.submit(); }}>{image ? t('生成图片') : t('生成视频')}</button>
+      {renderCreditControls ? renderCreditControls(guarded) : <GenerationCreditBar panel={guarded} credits={credits} />}
+      <button className="cc-gen-submit" type="button" disabled={!guarded.canSubmit}
+        onClick={() => { void guarded.submit(); }}>{image ? t('生成图片') : t('生成视频')}</button>
     </div>
   </section>;
 }
