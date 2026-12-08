@@ -32,6 +32,7 @@ import {
   elevenLabsProbe,
   fetchWithProxy,
   geminiMediaProbe,
+  gflowProbe,
   groqProbe,
   llmProbe,
   minimaxProbe,
@@ -85,6 +86,8 @@ export const PROBES: Record<string, ProbeDef> = {
   },
   // Fal has no read-only auth endpoint; Gemini Omni reuses the cheap model list.
   'image/fal': falProbe, 'video/fal': falProbe, 'video/gemini-omni': geminiMediaProbe, 'transcription/local': localAsrProbe,
+  // gflow is a local CLI: both capability pages share the saved-config --version probe.
+  'image/gflow': gflowProbe, 'video/gflow': gflowProbe,
   'image/wavespeed': {
     needs: [['WAVESPEED_API_KEY']],
     run: (get) => fetch(`${base(get, 'WAVESPEED_BASE_URL', 'https://api.wavespeed.ai')}/api/v3/balance`, {
@@ -271,6 +274,8 @@ export async function runProbe(page: string, overrides: Record<string, unknown>)
   if (page === 'storage/projects') return runDataDirProbe(overrides);
   const probe = PROBES[page];
   if (!probe) return { ok: false, message: '该厂商暂不支持连接测试' };
+  if (probe.check) return probe.check(overrides);
+  if (!probe.run) return { ok: false, message: '该厂商暂不支持连接测试' };
   const get = makeGetter(overrides);
   const ready = probe.needs.some((group) => group.every((n) => get(n).length > 0));
   if (!ready) return { ok: false, message: '尚未填写 API Key · 填好后再点测试' };

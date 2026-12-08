@@ -64,6 +64,7 @@ export const VIDEO_SETTINGS_GROUP: SettingsGroup = {
     { value: 'gemini-omni', label: 'Google · Gemini Omni' },
     { value: 'ofox', label: 'OFox · 多模型' },
     { value: 'agnes-video', label: 'Agnes Video' },
+    { value: 'gflow', label: 'gflow · Flow' },
   ]),
   vendors: [
     falPage('video'),

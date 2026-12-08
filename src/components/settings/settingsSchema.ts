@@ -36,6 +36,7 @@ import {
 } from './settingsMediaProviders';
 import { AGENT_VENDOR_PAGES_WITH_VISION, PROXY_PAGE } from './settingsAgentProviders';
 import { SOUND_SETTINGS_GROUP } from './settingsSchemaSound';
+import { GFLOW_VENDOR_PAGE, isGflowReady, type GflowStatus } from './settingsGflowVendor';
 import {
   byteplusPage,
   falPage,
@@ -102,6 +103,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
           { value: 'byteplus', label: 'BytePlus · Seedream' },
           { value: 'grok-imagine', label: 'xAI Grok Imagine' },
           { value: 'agnes-image', label: 'Agnes Image' },
+          { value: 'gflow', label: 'gflow · Flow' },
         ]),
         vendors: [
           { key: 'image/openai', vendor: 'openai', title: 'OpenAI', fields: [
@@ -138,6 +140,9 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
         ] },
       VOICE_SETTINGS_GROUP,
       VIDEO_SETTINGS_GROUP,
+      { key: 'gflow', title: 'gflow · Flow CLI',
+        hint: '本机 gflow CLI · 零积分检测；图片与视频路由共用同一份配置。',
+        vendors: [GFLOW_VENDOR_PAGE] },
       MUSIC_SETTINGS_GROUP,
       SOUND_SETTINGS_GROUP,
     ],
@@ -291,7 +296,9 @@ export function vendorConfigured(
   copilotStatus?: CopilotAgentStatus | null,
   claudeCodeStatus?: ClaudeCodeAgentStatus | null,
   piomoStatus?: PiomoAgentStatus | null,
+  gflowStatus?: GflowStatus | null,
 ): boolean {
+  if (page.connection === 'gflow') return isGflowReady(gflowStatus);
   if (page.connection === 'codex') {
     return Boolean(codexStatus?.installed && codexStatus.account?.type === 'chatgpt');
   }
@@ -318,10 +325,15 @@ export function groupConfigured(
   copilotStatus?: CopilotAgentStatus | null,
   claudeCodeStatus?: ClaudeCodeAgentStatus | null,
   piomoStatus?: PiomoAgentStatus | null,
+  gflowStatus?: GflowStatus | null,
 ): boolean {
+  if (group.key === 'gflow') return isGflowReady(gflowStatus);
   if (group.key === 'llm' || group.key === 'proxy') {
     return group.vendors.some((page) =>
-      vendorConfigured(status, page, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus));
+      vendorConfigured(status, page, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, gflowStatus));
+  }
+  if (group.key === 'image' || group.key === 'video') {
+    return Boolean(status?.caps[group.key]) || isGflowReady(gflowStatus);
   }
   return status ? Boolean(status.caps[group.key]) : false;
 }
@@ -334,11 +346,12 @@ export function categoryGroupStats(
   copilotStatus?: CopilotAgentStatus | null,
   claudeCodeStatus?: ClaudeCodeAgentStatus | null,
   piomoStatus?: PiomoAgentStatus | null,
+  gflowStatus?: GflowStatus | null,
 ): { done: number; total: number } {
   return {
     done: category.groups
       .filter((group) =>
-        groupConfigured(status, group, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus)).length,
+        groupConfigured(status, group, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, gflowStatus)).length,
     total: category.groups.length,
   };
 }
@@ -363,8 +376,12 @@ export function selectOptions(field: SettingsField): readonly SelectOption[] {
  * Non-routing select (model drop-down) returns unchanged.*/
 export function selectOptionLabel(
   status: KeyStatusResponse | null, field: SettingsField, opt: SelectOption,
+  gflowStatus?: GflowStatus | null,
 ): string {
   if (!field.name.startsWith('PREFERRED_') || opt.value === '') return t(opt.label);
+  if (opt.value === 'gflow') {
+    return isGflowReady(gflowStatus) ? t(opt.label) : t('{name}（未配置）', { name: t(opt.label) });
+  }
   const needs = ROUTE_NEEDS[opt.value];
   const has = (n: string): boolean => Boolean(status?.keys[n]?.configured);
   const ok = Boolean(needs?.some((group) => group.every(has)));

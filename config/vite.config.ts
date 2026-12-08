@@ -8,6 +8,7 @@ import { seedKeystore, getKey, computeCaps } from '../server/keystore.ts';
 import { productAssetsPlugin } from '../server/product-assets.ts';
 import { runtimeProfile } from '../server/runtime-profile.ts';
 import { parseEnvText } from '../server/env-text.ts';
+import { GFLOW_CONFIG_NAMES } from '../server/keystore-names.ts';
 
 const appPackage = JSON.parse(readFileSync('package.json', 'utf8')) as { version?: unknown };
 if (typeof appPackage.version !== 'string') throw new Error('package.json is missing a valid version');
@@ -18,6 +19,38 @@ export function applyAuthoritativeLocalProvider(
   const parsed = parseDotenv(source);
   const fileProvider = parsed.LLM_PROVIDER;
   if (fileProvider !== undefined) env.LLM_PROVIDER = fileProvider.trim();
+}
+
+const GFLOW_NAME_SET = new Set<string>(GFLOW_CONFIG_NAMES);
+
+function savedGflowValues(profile: { mode: string; keystorePath: string }): Record<string, string> {
+  const files = profile.mode === 'isolated-dev' && existsSync(profile.keystorePath)
+    ? [profile.keystorePath]
+    : [resolve(process.cwd(), '.env.local'), profile.keystorePath];
+  const saved: Record<string, string> = {};
+  for (const file of new Set(files)) {
+    if (!existsSync(file)) continue;
+    const parsed = parseEnvText(readFileSync(file, 'utf8'));
+    for (const name of GFLOW_CONFIG_NAMES) {
+      if (parsed[name] !== undefined) saved[name] = parsed[name];
+    }
+  }
+  return saved;
+}
+
+/** gflow settings are saved-only: strip ambient process/loadEnv values (case-insensitively)
+ *  and re-apply only values present in the profile's explicit settings files. */
+export function applyExplicitGflowSettings(
+  env: Record<string, string>,
+  profile: { mode: string; keystorePath: string },
+): void {
+  const saved = savedGflowValues(profile);
+  for (const key of Object.keys(env)) {
+    if (GFLOW_NAME_SET.has(key.toUpperCase())) delete env[key];
+  }
+  for (const name of GFLOW_CONFIG_NAMES) {
+    if (saved[name] !== undefined) env[name] = saved[name];
+  }
 }
 
 // User/runtime media (public/media/uploads) and on-device models
@@ -108,6 +141,8 @@ export default defineConfig(({ mode }) => {
   if (profile.mode === 'isolated-dev') {
     process.stdout.write(`[OpenChatCut] isolated profile ${profile.id} · ${profile.rootDir}\n`);
   }
+  // gflow paths are saved-only: remove ambient shell/loadEnv values before seeding.
+  applyExplicitGflowSettings(env, profile);
   // Seed the runtime keystore so the settings UI (POST /api/keys) can override any key
   // live. Server plugins (assembled in server/plugins/index.ts, shared with the
   // Electron embedded server) read the keystore through GETTERS, so a saved value

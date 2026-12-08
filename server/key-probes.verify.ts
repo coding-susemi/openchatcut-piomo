@@ -1,7 +1,7 @@
 // checks:key-probes pure logic - detection table coverage, override whitelist, status classification,
 // MiniMax base_resp post-check, runProbe does not hit the network early exit. There are no real network requests in the whole process.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LLM_PROVIDER_PRESETS } from '../shared/llm-providers.ts';
@@ -26,7 +26,7 @@ const {
 const EXPECTED_PAGES = [
   ...LLM_PROVIDER_PRESETS.map((preset) => `llm/${preset.id}`),
   'image/openai', 'image/gemini', 'image/minimax', 'image/wavespeed', 'image/byteplus', 'image/xai', 'image/agnes',
-  'image/fal', 'video/fal', 'video/gemini-omni', 'transcription/local',
+  'image/fal', 'image/gflow', 'video/fal', 'video/gflow', 'video/gemini-omni', 'transcription/local',
   'sound/elevenlabs', 'sound/sonilo',
   'voice/elevenlabs', 'voice/openai', 'voice/gemini', 'voice/mistral', 'voice/cartesia',
   'voice/doubao', 'voice/minimax', 'voice/inworld', 'voice/fishaudio', 'voice/speechify',
@@ -44,7 +44,7 @@ const EXPECTED_PAGES = [
 for (const page of EXPECTED_PAGES) assert.ok(PROBES[page], `probe missing for ${page}`);
 assert.equal(Object.keys(PROBES).length, EXPECTED_PAGES.length, 'PROBES 有清单外的多余页');
 
-// 2. Override whitelist: items outside the whitelist will be discarded, empty values ​​will not be covered, and values ​​will be trimmed.
+// 2. Override whitelist: items outside the whitelist will be discarded, empty values will not be covered, and values will be trimmed.
 {
   const get = makeGetter({ ELEVENLABS_API_KEY: '  k1  ', NOT_A_KEY: 'x', LLM_API_KEY: '   ' });
   assert.equal(get('ELEVENLABS_API_KEY'), 'k1');
@@ -311,6 +311,7 @@ assert.match(networkMessage(Object.assign(new Error('The operation was aborted d
 // 9. Project storage root probe: a local disk check, never a network request. Empty = the
 // default root (legal), relative path rejected, writable folder accepted, and a root
 // pinned by the environment refuses the change instead of pretending to accept it.
+// (gflow probe checks are below, after the storage-root section.)
 {
   const unset = await runProbe('storage/projects', { OPENCHATCUT_DATA_DIR: '' });
   assert.equal(unset.ok, true);
@@ -348,6 +349,130 @@ assert.match(networkMessage(Object.assign(new Error('The operation was aborted d
     assert.match(pinned.message, /固定/);
   } finally {
     delete process.env.OPENCHATCUT_DATA_DIR;
+  }
+}
+
+// 10. gflow local probe: ambient env is never a saved setting, renderer-supplied
+// path/home overrides are refused before any filesystem check or spawn, and a
+// saved-but-missing/unsupported path returns a clean unavailable result. Zero Flow credits.
+{
+  const { seedKeystore, getKey } = await import('./keystore.ts');
+  const { gflowProbeEnv, runGflowProbe } = await import('./key-probes-providers.ts');
+
+  // Ambient process env must not seed the saved-only gflow slots; with no saved
+  // value the probe delegates to normal executable discovery.
+  const envKeys = ['GFLOW_BIN_PATH', 'GFLOW_HOME_DIR', 'gflow_bin_path', 'gflow_home_dir', 'PATH', 'Path', 'USERPROFILE', 'HOME'] as const;
+  const savedEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  try {
+    process.env.GFLOW_BIN_PATH = join(fixtureHome, 'ambient-missing.exe');
+    process.env.GFLOW_HOME_DIR = join(fixtureHome, 'ambient-home');
+    process.env.gflow_bin_path = join(fixtureHome, 'ambient-lower.exe');
+    process.env.gflow_home_dir = join(fixtureHome, 'ambient-lower-home');
+    seedKeystore({});
+    assert.equal(getKey('GFLOW_BIN_PATH'), '', 'ambient GFLOW_BIN_PATH is not seeded');
+    assert.equal(getKey('GFLOW_HOME_DIR'), '', 'ambient GFLOW_HOME_DIR is not seeded');
+
+    const cleanedEnv = gflowProbeEnv({
+      PATH: 'x',
+      GFLOW_BIN_PATH: 'ambient-upper-bin',
+      GFLOW_HOME_DIR: 'ambient-upper-home',
+      gflow_bin_path: 'ambient-lower-bin',
+      gflow_home_dir: 'ambient-lower-home',
+      GFLOW_PROFILE: 'ambient-profile',
+    });
+    assert.equal(
+      Object.keys(cleanedEnv).filter((key) => key.toUpperCase().startsWith('GFLOW_')).length,
+      0,
+      'all ambient gflow case variants are removed from the child env',
+    );
+
+    const binDir = join(fixtureHome, 'discovery-bin');
+    mkdirSync(binDir, { recursive: true });
+    const discovered = join(binDir, process.platform === 'win32' ? 'gflow.exe' : 'gflow');
+    try { linkSync(process.execPath, discovered); }
+    catch { copyFileSync(process.execPath, discovered); }
+    if (process.platform !== 'win32') chmodSync(discovered, 0o755);
+    process.env.PATH = binDir;
+    process.env.USERPROFILE = fixtureHome;
+    process.env.HOME = fixtureHome;
+
+    const discoveredResult = await runProbe('image/gflow', {});
+    assert.equal(discoveredResult.ok, true, 'no saved path -> normal executable discovery');
+    assert.ok(
+      discoveredResult.message.includes(discovered),
+      `discovery must use the PATH executable, not ambient config: ${discoveredResult.message}`,
+    );
+
+    const savedDir = join(fixtureHome, 'saved-bin');
+    mkdirSync(savedDir, { recursive: true });
+    const savedGflow = join(savedDir, process.platform === 'win32' ? 'gflow.exe' : 'gflow');
+    try { linkSync(process.execPath, savedGflow); }
+    catch { copyFileSync(process.execPath, savedGflow); }
+    if (process.platform !== 'win32') chmodSync(savedGflow, 0o755);
+    seedKeystore({ GFLOW_BIN_PATH: savedGflow });
+    let configuredPath: string | undefined | 'unset' = 'unset';
+    const recordingInspector = async (path?: string) => {
+      configuredPath = path;
+      return { installed: true, supported: true, path: path ?? null, version: '0.115.0' };
+    };
+    const savedResult = await runGflowProbe({}, recordingInspector);
+    assert.equal(configuredPath, savedGflow, 'the seeded saved path reaches the installation probe');
+    assert.equal(savedResult.ok, true, 'the saved path probe succeeds');
+    assert.ok(savedResult.message.includes(savedGflow), 'the probe result names the saved path');
+  } finally {
+    for (const key of envKeys) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
+    }
+  }
+
+  // Unsaved overrides are refused before installation/execFile is ever reached.
+  let inspections = 0;
+  const neverInspect = async (): Promise<never> => {
+    inspections += 1;
+    throw new Error('installation/spawn must not run for an unsaved override');
+  };
+  for (const page of ['image/gflow', 'video/gflow']) {
+    for (const name of ['GFLOW_BIN_PATH', 'GFLOW_HOME_DIR']) {
+      // For the binary override use a real executable: if the refusal were skipped,
+      // the probe would spawn it successfully and return ok=true.
+      const unsavedValue = name === 'GFLOW_BIN_PATH' ? process.execPath : fixtureHome;
+      const refused = await runGflowProbe({ [name]: unsavedValue }, neverInspect);
+      assert.equal(refused.ok, false, `${page} refuses an unsaved ${name}`);
+      assert.match(refused.message, /先保存/, `${page} names the save-first requirement for ${name}`);
+      assert.doesNotMatch(refused.message, /HTTP|--version/, `${page} does not report a spawn result for ${name}`);
+    }
+  }
+  assert.equal(inspections, 0, 'unsaved path/home never reaches installation/execFile');
+  const viaRoute = await runProbe('image/gflow', { GFLOW_BIN_PATH: process.execPath });
+  assert.equal(viaRoute.ok, false, 'the route also refuses an unsaved path');
+  assert.match(viaRoute.message, /先保存/);
+
+  seedKeystore({ GFLOW_BIN_PATH: join(fixtureHome, 'missing-gflow.exe'), GFLOW_HOME_DIR: fixtureHome });
+  const missing = await runProbe('image/gflow', {});
+  assert.equal(missing.ok, false, 'missing saved gflow is an unavailable result');
+  assert.match(missing.message, /gflow 不可用/);
+  assert.doesNotMatch(missing.message, /HTTP/, 'local probe never borrows HTTP error copy');
+
+  seedKeystore({ GFLOW_BIN_PATH: `${join(fixtureHome, 'gflow.exe')}\u0000injected` });
+  const injected = await runProbe('video/gflow', {});
+  assert.equal(injected.ok, false, 'a saved path with a NUL byte is an unavailable result');
+  assert.match(injected.message, /gflow 不可用/, 'path injection is contained in the installation error copy');
+
+  if (process.platform === 'win32') {
+    const cmd = join(fixtureHome, 'gflow.cmd');
+    writeFileSync(cmd, '@echo off\r\n');
+    seedKeystore({ GFLOW_BIN_PATH: cmd });
+    const unsupported = await runProbe('video/gflow', {});
+    assert.equal(unsupported.ok, false, 'a .cmd override is refused by the installation resolver');
+    assert.match(unsupported.message, /\.exe/, 'the clean result names the Windows .exe requirement');
+
+    const fakeExe = join(fixtureHome, 'fake-gflow.exe');
+    writeFileSync(fakeExe, 'not a real executable');
+    seedKeystore({ GFLOW_BIN_PATH: fakeExe });
+    const broken = await runProbe('video/gflow', {});
+    assert.equal(broken.ok, false, 'a non-executable .exe is an unavailable result');
+    assert.match(broken.message, /版本不可用/, 'the clean result reports the failed --version check');
   }
 }
 

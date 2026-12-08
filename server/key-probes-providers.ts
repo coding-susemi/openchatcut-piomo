@@ -19,9 +19,13 @@ import {
   parseModelCatalog,
   parseOpperChatModelCatalog,
   parseTextModelCatalog,
+  sanitizeProbeText,
+  type ProbeResult,
 } from './key-probe-result.ts';
 import { PROBE_TIMEOUT_MS } from './key-probe-local.ts';
-import type { KeyName } from './keystore.ts';
+import { inspectGflowInstallation } from './gflow/installation.ts';
+import type { GflowInstallationInfo } from './gflow/types.ts';
+import { getKey, GFLOW_CONFIG_NAMES, type KeyName } from './keystore.ts';
 
 // Proxy-aware fetch: attaches the configured outbound proxy (keystore
 // PROXY_URL or HTTPS_PROXY/HTTP_PROXY env) via undici dispatcher.
@@ -62,7 +66,10 @@ export type Get = (name: KeyName) => string;
 export interface ProbeDef {
   /** Starting test threshold: OR of AND-groups (every name in one inner list must be present) */
   readonly needs: readonly (readonly KeyName[])[];
-  readonly run: (get: Get) => Promise<Response>;
+  /** Network probes return a Response for the shared classifier. Local probes use `check`. */
+  readonly run?: (get: Get) => Promise<Response>;
+  /** Local (non-network) probe with its own result copy; receives the raw unsaved overrides. */
+  readonly check?: (overrides: Record<string, unknown>) => Promise<ProbeResult>;
   /** 2xx may also be a provider-level failure (MiniMax base_resp); return error text, null = true success */
   readonly postCheck?: (bodyText: string) => string | null;
   /** Custom conclusion when successful (non-network check such as local disk probe); null/default = general "connection successful" */
@@ -75,7 +82,7 @@ export const t = (): AbortSignal => AbortSignal.timeout(PROBE_TIMEOUT_MS);
 export const base = (get: Get, name: KeyName, def: string): string => (get(name) || def).replace(/\/+$/, '');
 export const bearer = (key: string): Record<string, string> => ({ Authorization: `Bearer ${key}` });
 
-export function llmProbe(provider: LlmProvider): ProbeDef {
+export function llmProbe(provider: LlmProvider): ProbeDef & { readonly run: (get: Get) => Promise<Response> } {
   const names = llmProviderConfigNames(provider);
   const protocol = protocolForProvider(provider);
   const apiKeyName = names.apiKey as KeyName;
@@ -233,3 +240,60 @@ export const opperProbe: ProbeDef = { ...llmProbe('opper'), models: parseOpperCh
 export const soniloProbe: ProbeDef = { needs: [['SONILO_API_KEY']],
   run: (get) => fetch(`${base(get, 'SONILO_BASE_URL', 'https://api.sonilo.com')}/v1/account/services`,
     { signal: t(), headers: bearer(get('SONILO_API_KEY')) }) };
+
+// gflow is a local CLI, not an HTTP provider: the probe only reads the saved
+// keystore and runs the installation module's bounded `--version` check (zero
+// Flow credits). Renderer-supplied path/home values are refused before any
+// filesystem or process access: a staged path must be saved first.
+const GFLOW_PATH_OVERRIDES = ['GFLOW_BIN_PATH', 'GFLOW_HOME_DIR'] as const;
+const GFLOW_ENV_NAMES = new Set<string>(GFLOW_CONFIG_NAMES);
+
+type GflowInstallationInspector = (
+  configuredPath?: string,
+  env?: NodeJS.ProcessEnv,
+) => Promise<GflowInstallationInfo>;
+
+/** Child env built only from saved gflow settings; every ambient case variant is removed. */
+export function gflowProbeEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = { ...base };
+  for (const key of Object.keys(env)) {
+    if (GFLOW_ENV_NAMES.has(key.toUpperCase())) delete env[key];
+  }
+  for (const name of GFLOW_CONFIG_NAMES) {
+    const saved = getKey(name).trim();
+    if (saved) env[name] = saved;
+  }
+  return env;
+}
+
+export async function runGflowProbe(
+  overrides: Record<string, unknown>,
+  inspect: GflowInstallationInspector = inspectGflowInstallation,
+): Promise<ProbeResult> {
+  const unsaved = GFLOW_PATH_OVERRIDES.filter((name) => Object.hasOwn(overrides, name));
+  if (unsaved.length > 0) {
+    return {
+      ok: false,
+      message: `${unsaved.join(' / ')} 尚未保存 · 请先保存设置，再测试连接（不会用未保存的路径启动 gflow）`,
+    };
+  }
+  const started = Date.now();
+  try {
+    const info = await inspect(getKey('GFLOW_BIN_PATH').trim() || undefined, gflowProbeEnv());
+    const latencyMs = Date.now() - started;
+    if (!info.installed) {
+      const detail = sanitizeProbeText(info.error ?? '未找到 gflow.exe');
+      return { ok: false, latencyMs, message: `gflow 不可用 · ${detail} · 请安装 gflow 或保存有效的 .exe 路径` };
+    }
+    if (!info.supported) {
+      const detail = sanitizeProbeText(info.error ?? '请升级 gflow CLI');
+      return { ok: false, latencyMs, message: `gflow 已安装但版本不可用 · ${detail}` };
+    }
+    return { ok: true, latencyMs, message: `gflow ${info.version} 可用 · ${info.path} · ${latencyMs}ms` };
+  } catch (error) {
+    const detail = sanitizeProbeText(error instanceof Error ? error.message : String(error));
+    return { ok: false, latencyMs: Date.now() - started, message: `gflow 检测失败 · ${detail}` };
+  }
+}
+
+export const gflowProbe: ProbeDef = { needs: [[]], check: runGflowProbe };

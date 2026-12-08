@@ -44,7 +44,7 @@ export type VendorId =
   | 'freesound' | 'assemblyai' | 'deepgram' | 'groq' | 'cartesia' | 'e2b' | 'firecrawl' | 'r2'
   | 'localdisk' | 'localasr' | 'stepfun' | 'byteplus' | 'inworld' | 'fishaudio' | 'speechify' | 'wavespeed'
   | 'vision' | 'proxy' | 'atlas' | 'xai' | 'xai-oauth' | 'copilot' | 'ofox' | 'fal'
-  | 'uploadpost' | 'agnes' | 'keenable' | 'piomo';
+  | 'uploadpost' | 'agnes' | 'keenable' | 'piomo' | 'gflow';
 
 interface SvgIcon {
   readonly svg: string;
@@ -53,6 +53,10 @@ interface SvgIcon {
 }
 
 const PROXY_ICON = '<svg viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm-9-9h18M12 3c2.5 2.6 3.9 5.7 3.9 9s-1.4 6.4-3.9 9c-2.5-2.6-3.9-5.7-3.9-9S9.5 5.6 12 3z"/></svg>';
+
+// Flow/gflow has no vendored official mark: a neutral currentColor flow line
+// keeps the provider list asset-free and readable on every skin.
+const GFLOW_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 8c2.4 0 3.2-4 5.6-4s3 16 5.4 16 3.2-4 4.6-4"/><path d="M3 14c2.4 0 3.2 4 5.6 4"/><path d="M16 4h5M18.5 1.5v5"/></svg>';
 
 const SVG_ICONS: Partial<Record<VendorId, SvgIcon>> = {
   anthropic: { svg: claudeSvg },                    // Agent brain uses Claude starburst (official orange)
@@ -88,6 +92,7 @@ const SVG_ICONS: Partial<Record<VendorId, SvgIcon>> = {
   ollama: { svg: ollamaSvg, tint: theme.text },        // Official llama mark, adapted for skin contrast
   lmstudio: { svg: lmstudioSvg },                      // Official LM Studio color app icon
   proxy: { svg: PROXY_ICON }, // network proxy
+  gflow: { svg: GFLOW_ICON, tint: '#8B5CF6' },          // Flow CLI, neutral flow mark + violet brand accent
   vision: { svg: visionSvg },                          // Vision bypass feature mark (generated)
 };
 

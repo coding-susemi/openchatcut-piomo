@@ -169,6 +169,7 @@ seedKeystore({ ...isolatedSeed, [MODEL_CAPABILITY_OVERRIDES_KEY]: 'invalid' });
 const MODEL_ROUTING_NAMES = [
   'LLM_PROVIDER', 'LLM_MODEL', 'CODEX_MODEL', 'CODEX_REASONING_EFFORT', 'LLM_OPENAI_API_MODE',
   'COPILOT_MODEL', 'COPILOT_REASONING_EFFORT', 'CLAUDE_CODE_MODEL',
+  'PIOMO_MODEL', 'PIOMO_REASONING_EFFORT', 'PIOMO_CLI_PATH',
   MODEL_CAPABILITY_OVERRIDES_KEY,
   'FAL_IMAGE_MODEL', 'FAL_VIDEO_MODEL',
   'GEMINI_IMAGE_MODEL', 'GEMINI_OMNI_VIDEO_MODEL', 'IMAGE_BASE_URL', 'GEMINI_BASE_URL',
@@ -184,6 +185,9 @@ const MODEL_ROUTING_NAMES = [
   'AGNES_IMAGE_BASE_URL', 'AGNES_IMAGE_MODEL', 'AGNES_VIDEO_BASE_URL', 'AGNES_VIDEO_MODEL',
   'INWORLD_TTS_MODEL', 'FISHAUDIO_TTS_MODEL', 'SPEECHIFY_TTS_MODEL',
   'PREFERRED_IMAGE_VENDOR', 'PREFERRED_VOICE_VENDOR', 'PREFERRED_VIDEO_VENDOR', 'PREFERRED_MUSIC_VENDOR',
+  // gflow CLI local configuration (paths, profile, spend cap, model defaults).
+  'GFLOW_BIN_PATH', 'GFLOW_HOME_DIR', 'GFLOW_PROFILE', 'GFLOW_MAX_CREDITS',
+  'GFLOW_STRICT_ZERO_SPEND', 'GFLOW_DEFAULT_IMAGE_MODEL', 'GFLOW_DEFAULT_VIDEO_MODEL',
   'PREFERRED_TRANSCRIPTION_PROVIDER', 'TRANSCRIPTION_LANGUAGE', 'TRANSCRIPTION_DIARIZATION', 'AUTO_TRANSCRIBE_INGEST', 'UI_SCALE', 'UI_SCALE_BASE', 'UI_LOCALE',
   'LOCAL_ASR_MODEL', // On-device ASR model tier: '' | tiny | base | small | medium
   'R2_ENABLED', // Cloud synchronization switch (''=enable/'0'=disable)
@@ -213,6 +217,54 @@ assert.deepStrictEqual(
   new Set(NON_SECRET_NAMES), EXPECTED_NON_SECRET,
   'NON_SECRET_NAMES = explicit routing/config names plus per-vendor Base URL/model only',
 );
+
+// Ambient gflow paths are shell convenience, not saved settings: seeding an empty
+// map must not import them into the saved-only gflow slots.
+{
+  const previousBin = process.env.GFLOW_BIN_PATH;
+  const previousHome = process.env.GFLOW_HOME_DIR;
+  process.env.GFLOW_BIN_PATH = 'C:\\ambient\\gflow.exe';
+  process.env.GFLOW_HOME_DIR = 'C:\\ambient\\home';
+  try {
+    seedKeystore({});
+    assert.equal(getKey('GFLOW_BIN_PATH'), '', 'ambient GFLOW_BIN_PATH is not seeded');
+    assert.equal(getKey('GFLOW_HOME_DIR'), '', 'ambient GFLOW_HOME_DIR is not seeded');
+  } finally {
+    if (previousBin === undefined) delete process.env.GFLOW_BIN_PATH;
+    else process.env.GFLOW_BIN_PATH = previousBin;
+    if (previousHome === undefined) delete process.env.GFLOW_HOME_DIR;
+    else process.env.GFLOW_HOME_DIR = previousHome;
+  }
+}
+
+// gflow configuration is local, non-secret, and echoed through the models channel;
+// the CLI owns Flow credentials, so no gflow value is ever a secret in this keystore.
+const gflowPathSentinel = 'C:\\Tools\\gflow-sentinel.exe';
+const secretSentinel = 'gflow-secret-sentinel';
+seedKeystore({
+  ...isolatedSeed,
+  GFLOW_BIN_PATH: gflowPathSentinel,
+  GFLOW_HOME_DIR: 'C:\\Users\\creator',
+  GFLOW_PROFILE: 'default',
+  GFLOW_MAX_CREDITS: '30',
+  GFLOW_STRICT_ZERO_SPEND: '1',
+  GFLOW_DEFAULT_IMAGE_MODEL: 'nano2',
+  GFLOW_DEFAULT_VIDEO_MODEL: 'omni-1.2-flash',
+  LLM_API_KEY: secretSentinel,
+} as Record<string, string>);
+const gflowStatus = keyStatus();
+assert.equal(gflowStatus.models.GFLOW_BIN_PATH, gflowPathSentinel, 'gflow binary path is echoed as config');
+assert.equal(gflowStatus.models.GFLOW_HOME_DIR, 'C:\\Users\\creator', 'gflow home override is echoed as config');
+assert.equal(gflowStatus.models.GFLOW_MAX_CREDITS, '30', 'gflow video cap is echoed as config');
+assert.equal(gflowStatus.models.GFLOW_DEFAULT_IMAGE_MODEL, 'nano2');
+assert.equal(gflowStatus.models.GFLOW_DEFAULT_VIDEO_MODEL, 'omni-1.2-flash');
+assert.equal(gflowStatus.keys.GFLOW_BIN_PATH.configured, true, 'gflow binary path reports configured');
+assert.ok(Object.hasOwn(gflowStatus.models, 'GFLOW_BIN_PATH'),
+  'the seeded gflow path is intentionally visible as non-secret config');
+assert.equal(gflowStatus.keys.LLM_API_KEY.configured, true, 'the secret sentinel was actually seeded');
+assert.equal(getKey('LLM_API_KEY'), secretSentinel, 'the secret sentinel is live server-side');
+assert.ok(!JSON.stringify(gflowStatus).includes(secretSentinel),
+  'a real secret sentinel stays hidden while gflow config is echoed');
 
 // seed one SECRET + one non-secret on top of the state above (seeds accumulate in-process)
 seedKeystore({ ...isolatedSeed, LLM_API_KEY: 'sec-x', MINIMAX_TTS_MODEL: 'speech-2.8-hd', WEB_SEARCH_PROVIDER: 'disabled' } as Record<string, string>);

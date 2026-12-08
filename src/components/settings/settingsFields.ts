@@ -23,7 +23,7 @@ export interface SettingsVendorPage {
   readonly title: string;
   readonly note?: string;
   readonly icon?: IconName;
-  readonly connection?: 'codex' | 'xai-oauth' | 'copilot' | 'claude-code' | 'piomo';
+  readonly connection?: 'codex' | 'xai-oauth' | 'copilot' | 'claude-code' | 'piomo' | 'gflow';
   readonly kind?: 'provider' | 'settings' | 'local-models';
   readonly fields: readonly SettingsField[];
   /** Renders as a button under the note, dispatching a global action or opening

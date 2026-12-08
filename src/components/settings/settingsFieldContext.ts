@@ -2,6 +2,7 @@ import type { CodexSettingsController } from './useCodexSettings';
 import type { CopilotSettingsController } from './useCopilotSettings';
 import type { ClaudeCodeSettingsController } from './useClaudeCodeSettings';
 import type { PiomoSettingsController } from './usePiomoSettings';
+import type { GflowSettingsController } from './settingsGflowVendor';
 import type { KeyStatusResponse, SettingsField, StagedValues as Values } from './settingsSchema';
 
 /** Field rendering shared context: server status + temporary storage + plain text switch + temporary storage/clear callback. */
@@ -17,6 +18,8 @@ export interface FieldCtx {
   copilot: CopilotSettingsController;
   claudeCode: ClaudeCodeSettingsController;
   piomo: PiomoSettingsController;
+  /** Live /api/gflow/status readiness; gflow only, other vendors never read it. */
+  gflow: GflowSettingsController;
   /** Re-read /api/keys and push the result to the agent runtime (used by connection-style pages after login/logout). */
   refreshStatus: () => Promise<void>;
   /** Show another settings page, addressed by its vendor key (e.g. 'local/asr'). */

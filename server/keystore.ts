@@ -14,8 +14,8 @@ import {
   llmProviderConfigNames,
   normalizeLlmProvider,
 } from "../shared/llm-providers.ts";
-import { KEY_NAMES, NON_SECRET_NAMES, type KeyName } from "./keystore-names.ts";
-export { KEY_NAMES, NON_SECRET_NAMES, type KeyName } from "./keystore-names.ts";
+import { GFLOW_CONFIG_NAMES, KEY_NAMES, NON_SECRET_NAMES, type KeyName } from "./keystore-names.ts";
+export { GFLOW_CONFIG_NAMES, KEY_NAMES, NON_SECRET_NAMES, type KeyName } from "./keystore-names.ts";
 import {
   MODEL_CAPABILITY_OVERRIDES_KEY,
   parseModelCapabilityOverrides,
@@ -29,6 +29,9 @@ const ENV_PATH = ACTIVE_PROFILE.keystorePath;
 // Whitelist of settable env vars — mirrors what config/vite.config.ts reads. POST /api/keys
 // rejects anything outside this set so the endpoint can never write arbitrary env.
 const SETTABLE = new Set<string>(KEY_NAMES);
+// gflow is saved-only: ambient process env is a shell convenience, not a saved
+// settings value, so it must never populate these slots at startup.
+const GFLOW_CONFIG = new Set<string>(GFLOW_CONFIG_NAMES);
 
 const store = new Map<string, string>(); // current value per key (seed + runtime overrides)
 const envSeeded = new Set<string>(); // which keys came from .env.local / process.env at startup
@@ -67,7 +70,7 @@ function seedLegacyModelCapabilities(env: Record<string, string>): void {
 /** Seed the store from Vite's loaded env (+ process.env fallback). Call once at startup. */
 export function seedKeystore(env: Record<string, string>): void {
   for (const name of KEY_NAMES) {
-    const raw = env[name] ?? process.env[name] ?? "";
+    const raw = env[name] ?? (GFLOW_CONFIG.has(name) ? "" : process.env[name] ?? "");
     try {
       const value = normalizeStoredValue(name, raw, true);
       if (!value) continue;

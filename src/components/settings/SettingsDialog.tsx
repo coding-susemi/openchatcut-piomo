@@ -21,6 +21,7 @@ import type { CopilotAgentStatus } from '../../../shared/copilot-agent';
 import type { ClaudeCodeAgentStatus } from '../../../shared/claude-code-agent';
 import type { PiomoAgentStatus } from '../../../shared/piomo-agent';
 import { SettingsVersionControl } from './SettingsVersionControl';
+import { withoutUnreadyGflowRoutes, type GflowStatus } from './settingsGflowVendor';
 import {
   CURRENT_APP_VERSION,
   formatDisplayVersion,
@@ -250,12 +251,15 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
   };
   const ctx = useSettingsFieldContext(status, values, setValues, reveal, refreshStatus,
     page.connection === 'copilot', openPage);
+  // Defense in depth for the narrow status-flip race: Save never carries a
+  // gflow route the current status disables, even before the cleanup effect runs.
+  const saveValues = withoutUnreadyGflowRoutes(values, ctx.gflow.status);
   useEffect(() => {
     if (!status?.models) return;
     syncTranscriptionPreferences(status.models);
     syncLocalAsrModel(status.models.LOCAL_ASR_MODEL);
   }, [status]);
-  const { save, saving, msg, error } = useSaveKeys(values, (next) => {
+  const { save, saving, msg, error } = useSaveKeys(saveValues, (next) => {
     setStatus(next);
     // Desktop: the main process owns the zoom factor; re-apply after the
     // saved UI_SCALE changed so the change is visible immediately.
@@ -263,8 +267,10 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
     applySavedToAgent(next);
     // The status effect synchronizes all transcription runtime preferences.
     setValues({});
+    // Only a gflow config change can alter its saved binary/home readiness.
+    if (Object.keys(saveValues).some((name) => name.startsWith('GFLOW_'))) void ctx.gflow.refresh(true);
   });
-  const dirty = Object.keys(values).length > 0;
+  const dirty = Object.keys(saveValues).length > 0;
   const { requestClose, warn } = useCloseGuard(dirty, onClose);
   useEscape(requestClose);
 
@@ -300,7 +306,7 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
         </header>
         <div style={bodyRow}>
           <CapabilityTree status={status} codexStatus={codexStatus} copilotStatus={copilotStatus}
-            claudeCodeStatus={claudeCodeStatus} piomoStatus={piomoStatus}
+            claudeCodeStatus={claudeCodeStatus} piomoStatus={piomoStatus} gflowStatus={ctx.gflow.status}
             activeGroup={group.key} onSelect={selectGroup} />
           <VendorList group={group} activeVendor={page.key} onSelectVendor={selectVendor} ctx={ctx} />
           <VendorPane page={page} hint={group.hint} ctx={ctx} />
@@ -315,12 +321,13 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
 // ── Left column (categories can be folded → capabilities can be selected) ──────────────────────────────────────
 
 function CapabilityTree({
-  status, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, activeGroup, onSelect,
+  status, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, gflowStatus, activeGroup, onSelect,
 }: {
   status: KeyStatusResponse | null; codexStatus: CodexAgentStatus | null;
   copilotStatus: CopilotAgentStatus | null;
   claudeCodeStatus: ClaudeCodeAgentStatus | null;
   piomoStatus: PiomoAgentStatus | null;
+  gflowStatus: GflowStatus | null;
   activeGroup: string; onSelect: (key: string) => void;
 }) {
   const t = useT();
@@ -337,7 +344,7 @@ function CapabilityTree({
         {SETTINGS_CATEGORIES.map((cat) => (
           <TreeCategory key={cat.key} category={cat} status={status} codexStatus={codexStatus}
             copilotStatus={copilotStatus} claudeCodeStatus={claudeCodeStatus} piomoStatus={piomoStatus}
-            open={!collapsed.has(cat.key)} activeGroup={activeGroup}
+            gflowStatus={gflowStatus} open={!collapsed.has(cat.key)} activeGroup={activeGroup}
             onToggle={() => toggle(cat.key)} onSelect={onSelect} />
         ))}
       </div>
@@ -353,16 +360,17 @@ interface TreeCategoryProps {
   copilotStatus: CopilotAgentStatus | null;
   claudeCodeStatus: ClaudeCodeAgentStatus | null;
   piomoStatus: PiomoAgentStatus | null;
+  gflowStatus: GflowStatus | null;
   open: boolean; activeGroup: string; onToggle: () => void; onSelect: (key: string) => void;
 }
 
 function TreeCategory({
-  category, status, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, open, activeGroup,
+  category, status, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, gflowStatus, open, activeGroup,
   onToggle, onSelect,
 }: TreeCategoryProps) {
   const t = useT();
   const { done, total } = categoryGroupStats(
-    status, category, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus,
+    status, category, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, gflowStatus,
   );
   return (
     <div>
@@ -378,7 +386,7 @@ function TreeCategory({
       </button>
       {open && category.groups.map((g) => (
         <GroupRow key={g.key} title={g.title}
-          on={groupConfigured(status, g, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus)}
+          on={groupConfigured(status, g, codexStatus, copilotStatus, claudeCodeStatus, piomoStatus, gflowStatus)}
           active={g.key === activeGroup} onSelect={() => onSelect(g.key)} />
       ))}
     </div>
@@ -409,7 +417,7 @@ function VendorList({ group, activeVendor, onSelectVendor, ctx }: {
       {group.route && <div style={routeBox}><FieldRow field={group.route} ctx={ctx} /></div>}
       {group.vendors.map((p) => (
         <VendorRow key={p.key} page={p}
-          on={vendorConfigured(ctx.status, p, ctx.codex.status, ctx.copilot.status, ctx.claudeCode.status, ctx.piomo.status)}
+          on={vendorConfigured(ctx.status, p, ctx.codex.status, ctx.copilot.status, ctx.claudeCode.status, ctx.piomo.status, ctx.gflow.status)}
           active={p.key === activeVendor} onSelect={() => onSelectVendor(p.key)} />
       ))}
     </div>

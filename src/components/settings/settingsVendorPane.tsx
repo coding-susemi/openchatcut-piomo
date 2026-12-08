@@ -24,6 +24,15 @@ import { LocalModelPackPane } from './LocalModelPackPane';
 import { SemanticModelPackPane } from './SemanticModelPackPane';
 import { SettingsNoteAction } from './SettingsNoteAction.tsx';
 import { StorageLocationStatus } from './StorageLocationStatus';
+import {
+  gflowRouteOptionDisabled,
+  gflowStatusDetail,
+  gflowStatusLabel,
+  isGflowReady,
+  resolveGflowRouteSelection,
+  type GflowSettingsController,
+  type GflowStatus,
+} from './settingsGflowVendor';
 import type { FieldCtx } from './settingsFieldContext';
 export type { FieldCtx } from './settingsFieldContext';
 import {
@@ -82,18 +91,24 @@ export function VendorPane({ page, hint, ctx }: {
   if (page.connection === 'xai-oauth') return <XaiOauthVendorPane page={page} hint={hint} ctx={ctx} />;
   if (page.key === 'llm/vision') return <VisionModelPane />;
   if (page.kind === 'local-models') return <LocalModelsPane page={page} fields={page.fields} ctx={ctx} />;
-  const on = vendorConfigured(ctx.status, page, ctx.codex.status, ctx.copilot.status, ctx.claudeCode.status, ctx.piomo.status);
+  const on = vendorConfigured(ctx.status, page, ctx.codex.status, ctx.copilot.status, ctx.claudeCode.status, ctx.piomo.status, ctx.gflow.status);
+  const statusLabel = page.connection === 'gflow'
+    ? gflowStatusLabel(ctx.gflow.status, ctx.gflow.loading, ctx.gflow.error)
+    : on ? t('已配置') : t('未配置');
   return (
     <div style={pane}>
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <VendorIcon vendor={page.vendor} size={18} />
           <b style={{ fontSize: 13 }}>{t(page.title)}</b>
-          <span style={{ fontSize: 11, color: on ? ON : theme.textDim }}>{on ? t('已配置') : t('未配置')}</span>
+          <span style={{ fontSize: 11, color: page.connection === 'gflow' && !on ? WARN : on ? ON : theme.textDim }}>
+            {statusLabel}
+          </span>
         </div>
         <div style={{ fontSize: 11.5, color: theme.textDim, marginTop: 3, paddingLeft: 26 }}>{t(hint)}</div>
       </div>
       <section style={fieldCardBox}>
+        {page.connection === 'gflow' && <GflowStatusCard controller={ctx.gflow} />}
         {page.key === 'storage/projects' && <StorageLocationStatus status={ctx.status} refresh={ctx.refreshStatus} />}
         {page.note && <div style={pageNote}>{t(page.note)}</div>}
         {page.noteAction && <SettingsNoteAction config={page.noteAction} onOpenPage={ctx.openPage} />}
@@ -177,6 +192,22 @@ function LocalModelsPane({ page, fields, ctx }: {
         title="节拍与音乐分析模型"
         description="模型不会自动安装。安装后，节拍与音乐语义分析只在本机运行。" />}
       {page.key === 'local/semantic/setup' && <SemanticModelPackPane />}
+    </div>
+  );
+}
+
+function GflowStatusCard({ controller }: { controller: GflowSettingsController }) {
+  const t = useT();
+  return (
+    <div style={{
+      ...pageNote, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10,
+      color: isGflowReady(controller.status) ? ON : WARN,
+    }}>
+      <span style={{ minWidth: 0 }}>{gflowStatusDetail(controller.status, controller.error)}</span>
+      <button type="button" onClick={() => { void controller.refresh(); }} disabled={controller.loading}
+        style={{ ...testBtn, flexShrink: 0, opacity: controller.loading ? 0.6 : 1 }}>
+        {controller.loading ? t('检测中…') : t('重新检测')}
+      </button>
     </div>
   );
 }
@@ -339,7 +370,8 @@ export function FieldRow({ field, ctx }: { field: SettingsField; ctx: FieldCtx }
                 || (field.name === 'PIOMO_MODEL' && ctx.piomo.modelBusy)}
               configured={configured} stagedClear={stagedClear} onStage={onStage} />
           : field.kind === 'select'
-          ? <SelectInput field={field} status={status} shown={shown} options={options} onStage={onStage} />
+          ? <SelectInput field={field} status={status} shown={shown} options={options}
+              gflowStatus={ctx.gflow.status} onStage={onStage} />
           : field.kind === 'directory'
             ? <DirectoryInput field={field} shown={shown} stagedClear={stagedClear} onStage={onStage} />
             : <TextInput field={field} shown={shown} reveal={reveal} configured={configured}
@@ -422,18 +454,27 @@ function DirectoryInput({ field, shown, stagedClear, onStage }: {
   );
 }
 
-function SelectInput({ field, status, shown, options, onStage }: {
+function SelectInput({ field, status, shown, options, gflowStatus, onStage }: {
   field: SettingsField; status: KeyStatusResponse | null; shown: string;
-  options?: readonly SelectOption[];
+  options?: readonly SelectOption[]; gflowStatus?: GflowStatus | null;
   onStage: (field: SettingsField, raw: string) => void;
 }) {
   const opts = options ?? selectOptions(field);
   const unknown = shown !== '' && !opts.some((o) => o.value === shown);  // Manually changing the value of.env.local is also displayed faithfully
   return (
-    <select value={shown} onChange={(e) => onStage(field, e.target.value)} style={select}>
+    <select
+      value={shown}
+      onChange={(e) => {
+        const next = resolveGflowRouteSelection(field.name, e.target.value, gflowStatus);
+        if (next !== null) onStage(field, next);
+      }}
+      style={select}
+    >
       {unknown && <option value={shown}>{shown}</option>}
       {opts.map((o) => (
-        <option key={o.value} value={o.value}>{selectOptionLabel(status, field, o)}</option>
+        <option key={o.value} value={o.value} disabled={gflowRouteOptionDisabled(field.name, o.value, gflowStatus)}>
+          {selectOptionLabel(status, field, o, gflowStatus)}
+        </option>
       ))}
     </select>
   );

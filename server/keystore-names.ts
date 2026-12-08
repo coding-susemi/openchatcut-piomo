@@ -4,6 +4,19 @@
 import { LLM_PROVIDER_PRESETS, llmProviderConfigNames } from "../shared/llm-providers.ts";
 import { MODEL_CAPABILITY_OVERRIDES_KEY } from "../shared/model-capabilities.ts";
 
+// Local gflow CLI configuration. Unlike provider credentials these are never
+// ambient process settings: only values explicitly saved in the settings file
+// (or passed as an explicit seed map) may enter the keystore.
+export const GFLOW_CONFIG_NAMES = [
+  "GFLOW_BIN_PATH",
+  "GFLOW_HOME_DIR",
+  "GFLOW_PROFILE",
+  "GFLOW_MAX_CREDITS",
+  "GFLOW_STRICT_ZERO_SPEND",
+  "GFLOW_DEFAULT_IMAGE_MODEL",
+  "GFLOW_DEFAULT_VIDEO_MODEL",
+] as const;
+
 export const KEY_NAMES = [
   "AGENT_IMPORT_ROOTS",
   "PROXY_URL",
@@ -161,6 +174,8 @@ export const KEY_NAMES = [
   "PIOMO_MODEL",
   "PIOMO_REASONING_EFFORT",
   "PIOMO_CLI_PATH",
+  // ── gflow CLI (local configuration; the CLI owns its own Flow credentials) ──
+  ...GFLOW_CONFIG_NAMES,
   MODEL_CAPABILITY_OVERRIDES_KEY,
   "FAL_IMAGE_MODEL",
   "FAL_VIDEO_MODEL",
@@ -230,6 +245,7 @@ export const NON_SECRET_NAMES: ReadonlySet<string> = new Set([
   "PIOMO_MODEL",
   "PIOMO_REASONING_EFFORT",
   "PIOMO_CLI_PATH",
+  ...GFLOW_CONFIG_NAMES,
   "LLM_OPENAI_API_MODE",
   MODEL_CAPABILITY_OVERRIDES_KEY,
   "FAL_IMAGE_MODEL",
