@@ -6,10 +6,11 @@ import localModels from './localModels';
 import mcpGuide from './mcpGuide';
 import media from './media';
 import settings from './settings';
+import settingsGflow from './settingsGflow';
 import topbar from './topbar';
 import transcript from './transcript';
 
 export const IT: Record<string, string> = Object.assign(
   {},
-  captions, components, localModels, media, settings, mcpGuide, topbar, transcript,
+  captions, components, localModels, media, settings, settingsGflow, mcpGuide, topbar, transcript,
 );

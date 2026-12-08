@@ -6,6 +6,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { resolveGenerationCreditCopy, type GenerationCreditCopyKey } from './generationCreditCopy';
+
+// Pre-load: the central dictionary has not resolved these keys yet, so t(key)
+// returns the Chinese source. The feature fallback must stay localized in the
+// UI languages that have one.
+const preloadKeys: GenerationCreditCopyKey[] = [
+  '未配置润色模型。可以继续使用原提示词。', 'Flow 余额', '上次确认的余额',
+];
+for (const key of preloadKeys) {
+  for (const locale of ['en', 'ko'] as const) {
+    const text = resolveGenerationCreditCopy(key, key, locale);
+    assert.notEqual(text, key, `${locale} pre-load surfaced the Chinese key: ${key}`);
+    assert.doesNotMatch(text, /[\u3400-\u9fff]/u, `${locale} pre-load surfaced Chinese text: ${key}`);
+  }
+}
 
 // Use the project's installed Electron, never a browser downloader. CSP and
 // the session filter refuse all network, even if the fixture fetch mock breaks.

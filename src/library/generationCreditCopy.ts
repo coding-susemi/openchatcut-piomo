@@ -1,4 +1,4 @@
-import { getLocale, useT } from '../i18n/locale';
+import { getLocale, useT, type Locale } from '../i18n/locale';
 
 // Feature-local fallbacks keep the spend/consent copy readable before the
 // central dictionaries load; normal locale entries take precedence.
@@ -37,12 +37,19 @@ const copy = {
   '未收到有效的预览。可以继续使用原提示词。': ['No valid preview returned. You can use your original prompt.', '올바른 미리보기를 받지 못했습니다. 원본으로 계속할 수 있습니다.'],
 } as const;
 
+export type GenerationCreditCopyKey = keyof typeof copy;
+type CreditCopyParams = Record<string, string | number>;
+
+/** Resolve feature copy before/after the central dictionary loads; Chinese stays the source. */
+export function resolveGenerationCreditCopy(
+  key: GenerationCreditCopyKey, translated: string, locale: Locale, params?: CreditCopyParams,
+): string {
+  const value = translated !== key || locale === 'zh' ? translated : copy[key][locale === 'ko' ? 1 : 0];
+  return params ? value.replace(/\{(\w+)\}/g, (m, k: string) => String(params[k] ?? m)) : value;
+}
+
 export function useGenerationCreditCopy() {
   const t = useT();
-  return (key: keyof typeof copy, params?: Record<string, string | number>) => {
-    const text = t(key);
-    const locale = getLocale();
-    const value = text !== key || locale === 'zh' ? text : copy[key][locale === 'ko' ? 1 : 0];
-    return params ? value.replace(/\{(\w+)\}/g, (m, k: string) => String(params[k] ?? m)) : value;
-  };
+  return (key: GenerationCreditCopyKey, params?: CreditCopyParams) =>
+    resolveGenerationCreditCopy(key, t(key), getLocale(), params);
 }

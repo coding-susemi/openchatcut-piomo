@@ -9,6 +9,7 @@ import editor from './editor';
 import exportPanel from './exportPanel';
 import fx from './fx';
 import generate from './generate';
+import gflow from './gflow';
 import library from './library';
 import media from './media';
 import progress from './progress';
@@ -21,6 +22,6 @@ import transcript from './transcript';
 
 export const EN: Record<string, string> = Object.assign(
   {},
-  audio, captions, catalog, chat, components, editor, exportPanel, fx, generate,
+  audio, captions, catalog, chat, components, editor, exportPanel, fx, generate, gflow,
   library, media, progress, review, script, settings, timeline, topbar, transcript,
 );

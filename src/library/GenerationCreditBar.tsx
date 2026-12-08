@@ -19,7 +19,7 @@ export function GenerationCreditBar({ panel, credits }: {
   return <div className="cc-gen-credit">
     <div className="cc-gen-credit-row">
       <div className="cc-gen-credit-reading" aria-live="polite">
-        <span>{t(phase === 'error' && last ? '上次确认的余额' : 'Flow 余额')}</span>
+        <span>{phase === 'error' && last ? t('上次确认的余额') : t('Flow 余额')}</span>
         <strong data-credit="balance">{last ? n.format(last.balance) : t('余额未知')}</strong>
         {last && (last.asOf ? <time dateTime={last.asOf}>{new Intl.DateTimeFormat(getLocale(), {
           dateStyle: 'short', timeStyle: 'short',

@@ -3,12 +3,10 @@ import { useGenerationCreditCopy } from './generationCreditCopy';
 import { panelPost } from './generationPanelJob';
 import type { GenerationPanelController } from './useGenerationPanel';
 
-const labels = { visual: '画面内容', framing: '画面构图', camera: '镜头设计',
-  lighting: '画面光照', motion: '画面运动', style: '画面风格' } as const;
-const reasons = { not_configured: '未配置润色模型。可以继续使用原提示词。',
-  unavailable: '润色暂不可用。可以继续使用原提示词。', invalid_output: '未收到有效的预览。可以继续使用原提示词。' } as const;
-type Preview = { state: 'preview'; sections: [keyof typeof labels, string][]; prompt: string };
-type Enhancement = Preview | { state: 'idle' | 'loading' } | { state: 'unchanged'; reason: keyof typeof reasons };
+type LabelKey = 'visual' | 'framing' | 'camera' | 'lighting' | 'motion' | 'style';
+type ReasonKey = 'not_configured' | 'unavailable' | 'invalid_output';
+type Preview = { state: 'preview'; sections: [LabelKey, string][]; prompt: string };
+type Enhancement = Preview | { state: 'idle' | 'loading' } | { state: 'unchanged'; reason: ReasonKey };
 const invalid: Enhancement = { state: 'unchanged', reason: 'invalid_output' };
 
 function readEnhancement(raw: unknown, revision: number, still: boolean): Enhancement {
@@ -23,7 +21,7 @@ function readEnhancement(raw: unknown, revision: number, still: boolean): Enhanc
   if (data.status !== 'enhanced' || typeof data.prompt !== 'string' || !data.prompt.trim()
     || !data.sections || typeof data.sections !== 'object' || Array.isArray(data.sections)) return invalid;
   const fields = data.sections as Record<string, unknown>;
-  const keys: (keyof typeof labels)[] = still ? ['visual', 'framing', 'lighting', 'style']
+  const keys: LabelKey[] = still ? ['visual', 'framing', 'lighting', 'style']
     : ['visual', 'camera', 'lighting', 'motion', 'style'];
   const sections: Preview['sections'] = [];
   for (const key of keys) {
@@ -38,6 +36,10 @@ function readEnhancement(raw: unknown, revision: number, still: boolean): Enhanc
 // locking the generation unmounts its preview and aborts its pending response.
 export function GenerationEnhanceBar({ draft, locked, edit }: Pick<GenerationPanelController, 'draft' | 'locked' | 'edit'>) {
   const t = useGenerationCreditCopy();
+  const labels: Record<LabelKey, string> = { visual: t('画面内容'), framing: t('画面构图'),
+    camera: t('镜头设计'), lighting: t('画面光照'), motion: t('画面运动'), style: t('画面风格') };
+  const reasons: Record<ReasonKey, string> = { not_configured: t('未配置润色模型。可以继续使用原提示词。'),
+    unavailable: t('润色暂不可用。可以继续使用原提示词。'), invalid_output: t('未收到有效的预览。可以继续使用原提示词。') };
   const [result, setResult] = useState<Enhancement>({ state: 'idle' });
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
@@ -62,11 +64,11 @@ export function GenerationEnhanceBar({ draft, locked, edit }: Pick<GenerationPan
     <button type="button" data-enhance="request" disabled={locked || !draft.prompt.trim() || result.state === 'loading'}
       onClick={() => { void enhance(); }}>{t('润色提示词')}</button>
     {result.state === 'loading' && <span role="status">{t('正在润色提示词…')}</span>}
-    {result.state === 'unchanged' && <span role="status">{t(reasons[result.reason])}</span>}
+    {result.state === 'unchanged' && <span role="status">{reasons[result.reason]}</span>}
     {result.state === 'preview' && <section className="cc-gen-preview" aria-label={t('润色预览')}>
       <strong>{t('润色预览')}</strong>
       <dl>{result.sections.map(([key, value]) => <div key={key}>
-        <dt>{t(labels[key])}</dt><dd>{value}</dd>
+        <dt>{labels[key]}</dt><dd>{value}</dd>
       </div>)}</dl>
       {result.prompt !== composed && <div>{t('将应用的提示词')}<p>{result.prompt}</p></div>}
       <div className="cc-gen-preview-actions">
