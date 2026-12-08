@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  buildYtDlpArgs, formatYtDlpSection, isVideoPageHost, mediaKindFromImport, normalizeRange, parseTimecode,
+  buildYtDlpArgs, formatYtDlpSection, isVideoPageHost, isYtDlpCookieMode, mediaKindFromImport,
+  normalizeRange, parseTimecode, validateNetscapeCookies, YT_DLP_COOKIES_MAX_BYTES,
 } from '../../shared/yt-dlp.ts';
 import { ytDlpBin } from '../media-binaries.ts';
-import { runYtDlp } from './yt-dlp-binary.ts';
-import { shouldUseYtDlp, ytDlpFailureMessage } from './yt-dlp-import.ts';
+import { runYtDlp, resolveNodeRuntime } from './yt-dlp-binary.ts';
+import {
+  shouldRetryYtDlpWithCookies, shouldUseYtDlp, ytDlpFailure, ytDlpFailureMessage,
+} from './yt-dlp-import.ts';
+import {
+  deleteYtCookies, hasFirefoxProfileIn, readYtCookiesStatus, saveYtCookies,
+  YtCookiesValidationError, ytCookiesPath,
+} from './yt-dlp-cookies.ts';
 
 assert.equal(parseTimecode('12:30'), 750);
 assert.equal(parseTimecode('1:02:03'), 3723);
@@ -60,6 +67,61 @@ const noRange = buildYtDlpArgs({
 assert.ok(!noRange.includes('--download-sections'));
 assert.ok(!noRange.includes('--proxy'));
 
+assert.equal(isYtDlpCookieMode('auto'), true);
+assert.equal(isYtDlpCookieMode('none'), true);
+assert.equal(isYtDlpCookieMode('firefox'), true);
+assert.equal(isYtDlpCookieMode('cookies-file'), true);
+assert.equal(isYtDlpCookieMode('chrome'), false);
+assert.equal(isYtDlpCookieMode(undefined), false);
+
+const cookieFileArgs = buildYtDlpArgs({
+  url: 'https://youtu.be/abc123',
+  outputTemplate: '/tmp/a.%(ext)s',
+  ffmpegPath: 'ffmpeg',
+  cookiesFile: 'C:\\profiles\\yt-cookies.txt',
+});
+assert.deepEqual(cookieFileArgs.slice(-4), [
+  '--cookies', 'C:\\profiles\\yt-cookies.txt', '--', 'https://youtu.be/abc123',
+]);
+const firefoxArgs = buildYtDlpArgs({
+  url: 'https://youtu.be/abc123',
+  outputTemplate: '/tmp/a.%(ext)s',
+  ffmpegPath: 'ffmpeg',
+  cookiesFromBrowser: 'firefox',
+});
+assert.deepEqual(firefoxArgs.slice(-4), [
+  '--cookies-from-browser', 'firefox', '--', 'https://youtu.be/abc123',
+]);
+const bothAuthArgs = buildYtDlpArgs({
+  url: 'https://youtu.be/abc123',
+  outputTemplate: '/tmp/a.%(ext)s',
+  ffmpegPath: 'ffmpeg',
+  cookiesFile: 'jar.txt',
+  cookiesFromBrowser: 'firefox',
+});
+assert.ok(bothAuthArgs.includes('--cookies'));
+assert.ok(!bothAuthArgs.includes('--cookies-from-browser'));
+const jsRuntimeArgs = buildYtDlpArgs({
+  url: 'https://youtu.be/abc123',
+  outputTemplate: '/tmp/a.%(ext)s',
+  ffmpegPath: 'ffmpeg',
+  jsRuntime: 'C:\\Program Files\\nodejs\\node.exe',
+  remoteComponents: 'ejs:github',
+});
+assert.deepEqual(jsRuntimeArgs.slice(-6), [
+  '--js-runtimes', 'node:C:\\Program Files\\nodejs\\node.exe',
+  '--remote-components', 'ejs:github', '--', 'https://youtu.be/abc123',
+]);
+const noJsRuntimeArgs = buildYtDlpArgs({
+  url: 'https://youtu.be/abc123',
+  outputTemplate: '/tmp/a.%(ext)s',
+  ffmpegPath: 'ffmpeg',
+});
+assert.ok(!noJsRuntimeArgs.includes('--js-runtimes'));
+assert.ok(!noJsRuntimeArgs.includes('--remote-components'));
+const nodeRuntime = resolveNodeRuntime();
+assert.ok(nodeRuntime && existsSync(nodeRuntime), 'node runtime must resolve to an existing executable');
+
 assert.equal(isVideoPageHost('https://www.youtube.com/watch?v=abc'), true);
 assert.equal(isVideoPageHost('https://youtu.be/abc'), true);
 assert.equal(isVideoPageHost('https://m.youtube.com/watch?v=abc'), true);
@@ -81,6 +143,36 @@ assert.match(ytDlpFailureMessage("Sign in to confirm you're not a bot", ''), /si
 assert.match(ytDlpFailureMessage('ERROR: Private video', ''), /not downloadable/);
 assert.match(ytDlpFailureMessage('ERROR: Unsupported URL', ''), /could not find a downloadable video/);
 assert.match(ytDlpFailureMessage('ERROR: something odd', ''), /something odd/);
+assert.match(
+  ytDlpFailureMessage('ERROR: [youtube] x: Join this channel to get access to members-only content', ''),
+  /members-only/i,
+);
+assert.equal(
+  ytDlpFailure('ERROR: [youtube] x: Join this channel to get access to members-only content', '').code,
+  'members_only',
+);
+assert.equal(ytDlpFailure('ERROR: Failed to decrypt with DPAPI', '').code, 'cookie_auth_required');
+assert.equal(ytDlpFailure("Sign in to confirm you're not a bot", '').code, 'sign_in_required');
+assert.equal(ytDlpFailure('ERROR: something odd', '').code, 'ytdlp_failed');
+assert.equal(shouldRetryYtDlpWithCookies('members_only'), true);
+assert.equal(shouldRetryYtDlpWithCookies('sign_in_required'), true);
+assert.equal(shouldRetryYtDlpWithCookies('cookie_auth_required'), true);
+assert.equal(shouldRetryYtDlpWithCookies('ytdlp_failed'), false);
+assert.match(
+  ytDlpFailureMessage('WARNING: [youtube] No supported JavaScript runtime could be found; n challenge solving failed', ''),
+  /JavaScript runtime/,
+);
+
+const cookieFixture = '# Netscape HTTP Cookie File\n'
+  + '.youtube.com\tTRUE\t/\tTRUE\t1900000000\tSID\tvalue123\n'
+  + '#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t1900000000\tHSID\tvalue456\n';
+assert.deepEqual(validateNetscapeCookies(cookieFixture), { ok: true, lineCount: 2 });
+assert.equal(validateNetscapeCookies('').ok, false);
+assert.equal(validateNetscapeCookies('<html>not cookies</html>').ok, false);
+assert.equal(validateNetscapeCookies('.youtube.com\tTRUE\t/\tTRUE\t1900000000\tSID').ok, false);
+assert.equal(validateNetscapeCookies(cookieFixture.replace(/\t/g, ' ')).ok, false);
+assert.equal(validateNetscapeCookies(cookieFixture, 10).ok, false);
+assert.ok(YT_DLP_COOKIES_MAX_BYTES >= 512 * 1024);
 
 const root = mkdtempSync(join(tmpdir(), 'yt-dlp-verify-'));
 try {
@@ -99,8 +191,31 @@ try {
   } else {
     console.log(`yt-dlp binary is not provisioned at ${resolved}; run npm run sync:yt-dlp for the binary smoke`);
   }
+
+  const cookieRoot = join(root, 'cookie-profile');
+  assert.equal((await readYtCookiesStatus(cookieRoot)).hasCookiesFile, false);
+  const savedCookies = await saveYtCookies(cookieFixture, cookieRoot);
+  assert.equal(savedCookies.lineCount, 2);
+  const cookieStatus = await readYtCookiesStatus(cookieRoot);
+  assert.equal(cookieStatus.hasCookiesFile, true);
+  assert.equal(cookieStatus.lineCount, 2);
+  assert.equal(typeof cookieStatus.hasFirefoxProfile, 'boolean');
+  assert.equal(readFileSync(ytCookiesPath(cookieRoot), 'utf8'), cookieFixture);
+  await assert.rejects(
+    () => saveYtCookies('<html>not cookies</html>', cookieRoot),
+    (error: unknown) => error instanceof YtCookiesValidationError,
+  );
+  assert.equal(readFileSync(ytCookiesPath(cookieRoot), 'utf8'), cookieFixture);
+  await deleteYtCookies(cookieRoot);
+  assert.equal((await readYtCookiesStatus(cookieRoot)).hasCookiesFile, false);
+
+  const profilesRoot = join(root, 'firefox-profiles');
+  mkdirSync(profilesRoot);
+  assert.equal(await hasFirefoxProfileIn([profilesRoot]), false);
+  mkdirSync(join(profilesRoot, 'abc123.default-release'));
+  assert.equal(await hasFirefoxProfileIn([profilesRoot]), true);
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
 
-console.log('yt-dlp import checks passed (timecodes, ranges, args, host routing, binary smoke)');
+console.log('yt-dlp import checks passed (timecodes, ranges, args, cookies, host routing, binary smoke)');

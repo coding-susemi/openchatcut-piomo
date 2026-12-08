@@ -4,14 +4,18 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, rename, unlink } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import type { ProbeResult } from '../../shared/media-probe.ts';
-import type { YtDlpRange } from '../../shared/yt-dlp.ts';
+import type { YtDlpCookieMode, YtDlpRange } from '../../shared/yt-dlp.ts';
 import { sha256File } from '../../shared/node-content-hash.ts';
 import { uploadDir } from '../media-dir.ts';
 import { UploadTooLargeError } from '../r2.ts';
 import { probeImportedFile } from './import-probe.ts';
 import { sendJson } from './upload-route-http.ts';
+import { scrubInternalPaths } from '../error-scrub.ts';
 import { mirrorUpload } from './upload-route-storage.ts';
-import { downloadWithYtDlp, YtDlpImportError, type YtDlpDownload } from './yt-dlp-import.ts';
+import { downloadWithYtDlp, shouldRetryYtDlpWithCookies, YtDlpImportError, type YtDlpCookieAuth, type YtDlpDownload } from './yt-dlp-import.ts';
+import { autoCookieAuth, resolveCookieAuth } from './yt-dlp-cookies.ts';
+
+const AUTO_AUTH_MISSING_MESSAGE = 'This video needs a YouTube sign-in. Install Firefox and sign in to YouTube once, or add a cookies.txt file; the next import will use it automatically.';
 
 type Logger = ViteDevServer['config']['logger'];
 
@@ -62,16 +66,54 @@ export async function importThroughYtDlp(
   maxBytes: number,
   res: ServerResponse,
   logger: Logger,
+  cookieMode: YtDlpCookieMode = 'auto',
 ): Promise<void> {
   let downloaded: YtDlpDownload;
-  try {
-    downloaded = await downloadWithYtDlp({ url, range });
-  } catch (error) {
-    if (error instanceof YtDlpImportError) {
-      sendJson(res, 200, { ok: false, error: error.message, code: error.code });
-      return;
+  if (cookieMode === 'auto') {
+    try {
+      downloaded = await downloadWithYtDlp({ url, range, cookies: null });
+    } catch (error) {
+      if (!(error instanceof YtDlpImportError) || !shouldRetryYtDlpWithCookies(error.code)) throw error;
+      const fallback = await autoCookieAuth();
+      if (!fallback) {
+        sendJson(res, 200, {
+          ok: false, error: AUTO_AUTH_MISSING_MESSAGE, code: 'auth_setup_required',
+        });
+        return;
+      }
+      try {
+        downloaded = await downloadWithYtDlp({ url, range, cookies: fallback });
+      } catch (retryError) {
+        if (!(retryError instanceof YtDlpImportError)) throw retryError;
+        if (shouldRetryYtDlpWithCookies(retryError.code)) {
+          sendJson(res, 200, {
+            ok: false, error: AUTO_AUTH_MISSING_MESSAGE, code: 'auth_setup_required',
+          });
+          return;
+        }
+        sendJson(res, 200, { ok: false, error: scrubInternalPaths(retryError.message), code: retryError.code });
+        return;
+      }
     }
-    throw error;
+  } else {
+    let cookieAuth: YtDlpCookieAuth | null = null;
+    if (cookieMode !== 'none') {
+      const resolved = resolveCookieAuth(cookieMode);
+      if ('error' in resolved) {
+        sendJson(res, 200, { ok: false, error: resolved.error, code: 'cookie_auth_required' });
+        return;
+      }
+      cookieAuth = resolved;
+    }
+    try {
+      downloaded = await downloadWithYtDlp({ url, range, cookies: cookieAuth });
+    } catch (error) {
+      if (error instanceof YtDlpImportError) {
+        sendJson(res, 200, { ok: false, error: scrubInternalPaths(error.message), code: error.code });
+        return;
+      }
+      throw error;
+    }
   }
   try {
     const saved = await saveDownloadedImport(downloaded, maxBytes, logger);

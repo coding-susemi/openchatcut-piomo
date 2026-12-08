@@ -10,10 +10,11 @@ import {
 } from '../r2.ts';
 import { enqueueUploadMutation, uploadDir } from '../media-dir.ts';
 import { assertPublicHttpUrl, safePublicFetch, UnsafePublicUrlError } from '../safe-public-fetch.ts';
-import { normalizeRange } from '../../shared/yt-dlp.ts';
+import { isYtDlpCookieMode, normalizeRange } from '../../shared/yt-dlp.ts';
 import { ImportUnreachableError, unreachableImportError } from './import-url-errors.ts';
 import { shouldUseYtDlp, YtDlpImportError } from './yt-dlp-import.ts';
 import { importThroughYtDlp } from './import-yt-dlp-save.ts';
+import { resolveCookieAuth } from './yt-dlp-cookies.ts';
 import { probeImportedFile } from './import-probe.ts';
 import { streamUploadToFile } from './upload-stream.ts';
 import { sha256File } from '../../shared/node-content-hash.ts';
@@ -408,10 +409,15 @@ async function handleImportUrl(req: IncomingMessage, res: ServerResponse, logger
   const maxBytes = maxUploadBytes();
   try {
     const body = JSON.parse((await readBody(req)).toString('utf8') || '{}') as {
-      url?: string; name?: string; startTime?: string; endTime?: string;
+      url?: string; name?: string; startTime?: string; endTime?: string; cookieMode?: unknown;
     };
     const remote = String(body.url ?? '').trim();
     if (!remote) { sendError(res, 400, 'url must be a public http(s) URI'); return; }
+    if (body.cookieMode !== undefined && !isYtDlpCookieMode(body.cookieMode)) {
+      sendError(res, 400, 'cookieMode must be auto, none, firefox, or cookies-file');
+      return;
+    }
+    const cookieMode = isYtDlpCookieMode(body.cookieMode) ? body.cookieMode : 'auto';
     const rangeResult = normalizeRange(body.startTime, body.endTime);
     if (rangeResult.error) { sendError(res, 400, rangeResult.error); return; }
     let publicUrl: URL;
@@ -423,7 +429,11 @@ async function handleImportUrl(req: IncomingMessage, res: ServerResponse, logger
     }
     const range = rangeResult.range ?? null;
     if (shouldUseYtDlp(publicUrl.href, range)) {
-      await importThroughYtDlp(publicUrl.href, range, body.name, maxBytes, res, logger);
+      if (cookieMode === 'cookies-file' && 'error' in resolveCookieAuth(cookieMode)) {
+        sendError(res, 400, 'No cookies.txt is saved yet. Upload one in the URL import dialog, or switch to Firefox sign-in.');
+        return;
+      }
+      await importThroughYtDlp(publicUrl.href, range, body.name, maxBytes, res, logger, cookieMode);
       return;
     }
     let imported: RemoteImport | null;
@@ -431,7 +441,11 @@ async function handleImportUrl(req: IncomingMessage, res: ServerResponse, logger
       imported = await fetchRemoteImport(body, maxBytes, res);
     } catch (error) {
       if (!(error instanceof HtmlPageInsteadOfMediaError)) throw error;
-      await importThroughYtDlp(publicUrl.href, null, body.name, maxBytes, res, logger);
+      if (cookieMode === 'cookies-file' && 'error' in resolveCookieAuth(cookieMode)) {
+        sendError(res, 400, 'No cookies.txt is saved yet. Upload one in the URL import dialog, or switch to Firefox sign-in.');
+        return;
+      }
+      await importThroughYtDlp(publicUrl.href, null, body.name, maxBytes, res, logger, cookieMode);
       return;
     }
     if (!imported) return;

@@ -1,7 +1,8 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { ytDlpBin } from '../media-binaries.ts';
 import { runtimeProfile } from '../runtime-profile.ts';
 
@@ -26,6 +27,36 @@ interface CopyRecord {
   copiedAt: string;
   updatedAt?: string;
   updatedVersion?: string;
+}
+
+/** yt-dlp's YouTube extractor needs a real Node executable for the n-challenge
+ *  (`--js-runtimes node:<path>`). Inside packaged Electron `process.execPath` is
+ *  the app binary, not Node, so fall back to PATH and the standard installer
+ *  location before giving the flag up. */
+export function resolveNodeRuntime(): string | null {
+  if (!process.versions.electron && existsSync(process.execPath)) return process.execPath;
+  const executable = process.platform === 'win32' ? 'node.exe' : 'node';
+  const candidates = (process.env.PATH ?? '')
+    .split(delimiter)
+    .filter(Boolean)
+    .map((directory) => join(directory, executable));
+  if (process.platform === 'win32') {
+    candidates.push(join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'));
+    candidates.push(join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'nodejs', 'node.exe'));
+  }
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+}
+
+function ytDlpProcessEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  const home = env.USERPROFILE || env.HOME || homedir();
+  env.HOME ||= home;
+  env.USERPROFILE ||= home;
+  if (process.platform === 'win32') {
+    env.APPDATA ||= join(home, 'AppData', 'Roaming');
+    env.LOCALAPPDATA ||= join(home, 'AppData', 'Local');
+  }
+  return env;
 }
 
 function killTree(child: ChildProcess): void {
@@ -53,6 +84,7 @@ export function runYtDlp(
     const child = spawn(executable, [...args], {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: ytDlpProcessEnv(),
     });
     let stdout = '';
     let stderr = '';

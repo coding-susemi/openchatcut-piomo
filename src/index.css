@@ -856,6 +856,16 @@ button, input, select { font: inherit; }
 .cc-url-import-actions { align-items:center; }
 .cc-url-import-actions .cc-url-import-engine { margin-right:auto; }
 .cc-url-import-dialog .cc-media-error { margin:0; }
+.cc-url-import-auth { display:flex; flex-direction:column; gap:8px; padding:9px 10px; border:0.5px solid var(--cc-border); border-radius:5px; background:var(--cc-inset); }
+.cc-url-import-auth-head { display:flex; flex-direction:column; align-items:stretch; gap:6px; }
+.cc-url-import-auth-head select { min-width:0; width:100%; max-width:none; padding:5px 7px; border:0.5px solid var(--cc-border); border-radius:5px; background:var(--cc-panel); color:var(--cc-text); font-size:11px; }
+.cc-url-import-auth-file { display:flex; align-items:center; gap:8px; flex-wrap:wrap; color:var(--cc-text-dim); font-size:11px; }
+.cc-url-import-auth-ok { color:var(--cc-accent); }
+.cc-url-import-auth-file input[type="file"] { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+.cc-url-import-auth-upload { padding:5px 10px; border:0.5px solid var(--cc-border); border-radius:5px; background:var(--cc-hover); color:var(--cc-text); cursor:pointer; }
+.cc-url-import-auth-upload:focus-within { outline:2px solid var(--cc-accent); outline-offset:1px; }
+.cc-url-import-auth-file button { padding:5px 10px; border:0.5px solid var(--cc-border); border-radius:5px; background:var(--cc-hover); color:var(--cc-text); cursor:pointer; }
+.cc-url-import-auth-tip { color:var(--cc-text-dim); font-size:10px; line-height:1.45; }
 
 /* Instant tooltip (toolbar): The native title has ~1s browser inherent delay, and it appears immediately when hovering here.
    The data-tip carries the copy and pops it downwards (the toolbar is at the top of the timeline panel); use -r to right-align the text near the right edge to prevent overflow.

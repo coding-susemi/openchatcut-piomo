@@ -101,12 +101,73 @@ export function formatYtDlpSection(range: YtDlpRange): string {
   return `*${formatSectionTime(range.startSeconds)}-${formatSectionTime(range.endSeconds)}`;
 }
 
+export type YtDlpCookieMode = 'auto' | 'none' | 'firefox' | 'cookies-file';
+
+const COOKIE_MODES = new Set<YtDlpCookieMode>(['auto', 'none', 'firefox', 'cookies-file']);
+
+/** Requests carry untrusted JSON, so the server narrows the mode through this. */
+export function isYtDlpCookieMode(value: unknown): value is YtDlpCookieMode {
+  return typeof value === 'string' && COOKIE_MODES.has(value as YtDlpCookieMode);
+}
+
+/** Netscape `cookies.txt` ceiling: a browser export that needs more than this is
+ *  not a cookie jar but a wrong file, and reading it into memory would be abuse. */
+export const YT_DLP_COOKIES_MAX_BYTES = 512 * 1024;
+
+export type NetscapeCookiesValidation =
+  | { readonly ok: true; readonly lineCount: number }
+  | { readonly ok: false; readonly error: string };
+
+/** Pure validator shared by the server and the dialog: a YouTube cookie export
+ *  is a Netscape jar, seven tab-separated columns per row, `#HttpOnly_` rows
+ *  included, comment lines allowed. Anything else is rejected before it can
+ *  reach the engine, so yt-dlp never has to guess what it was handed. */
+export function validateNetscapeCookies(
+  content: string,
+  maxBytes: number = YT_DLP_COOKIES_MAX_BYTES,
+): NetscapeCookiesValidation {
+  if (!content.trim()) return { ok: false, error: 'cookies.txt is empty' };
+  const bytes = new TextEncoder().encode(content).length;
+  if (bytes > maxBytes) {
+    return { ok: false, error: `cookies.txt is too large (${bytes} bytes; max ${maxBytes})` };
+  }
+  const httpOnlyPrefix = '#HttpOnly_';
+  let lineCount = 0;
+  for (const rawLine of content.split(/\r\n|\n|\r/)) {
+    const line = rawLine.trimEnd();
+    if (!line.trim()) continue;
+    const isHttpOnly = line.startsWith(httpOnlyPrefix);
+    if (!isHttpOnly && line.startsWith('#')) continue;
+    const columns = (isHttpOnly ? line.slice(httpOnlyPrefix.length) : line).split('\t');
+    const [domain, includeSubdomains, path, secure, expires, name] = columns;
+    const valid = columns.length === 7
+      && Boolean(domain?.trim())
+      && /^(?:TRUE|FALSE)$/i.test(includeSubdomains ?? '')
+      && Boolean(path?.startsWith('/'))
+      && /^(?:TRUE|FALSE)$/i.test(secure ?? '')
+      && /^\d+$/.test(expires ?? '')
+      && Boolean(name?.trim());
+    if (!valid) {
+      return { ok: false, error: 'cookies.txt is not a Netscape cookie file (expected 7 tab-separated columns)' };
+    }
+    lineCount += 1;
+  }
+  if (lineCount === 0) return { ok: false, error: 'cookies.txt contains no cookie rows' };
+  return { ok: true, lineCount };
+}
+
 export interface YtDlpArgsInput {
   readonly url: string;
   readonly outputTemplate: string;
   readonly ffmpegPath: string;
   readonly range?: YtDlpRange | null;
   readonly proxyUrl?: string | null;
+  /** Explicit `--cookies <file>`; wins over the browser selector. */
+  readonly cookiesFile?: string | null;
+  readonly cookiesFromBrowser?: 'firefox' | null;
+  /** Node executable for yt-dlp's n-challenge solver (`--js-runtimes node:<path>`). */
+  readonly jsRuntime?: string | null;
+  readonly remoteComponents?: string | null;
 }
 
 export function buildYtDlpArgs(input: YtDlpArgsInput): string[] {
@@ -123,6 +184,10 @@ export function buildYtDlpArgs(input: YtDlpArgsInput): string[] {
     '--ffmpeg-location', input.ffmpegPath,
   ];
   if (input.proxyUrl) args.push('--proxy', input.proxyUrl);
+  if (input.cookiesFile) args.push('--cookies', input.cookiesFile);
+  else if (input.cookiesFromBrowser) args.push('--cookies-from-browser', input.cookiesFromBrowser);
+  if (input.jsRuntime) args.push('--js-runtimes', `node:${input.jsRuntime}`);
+  if (input.remoteComponents) args.push('--remote-components', input.remoteComponents);
   if (input.range) {
     args.push('--download-sections', formatYtDlpSection(input.range));
     args.push('--force-keyframes-at-cuts');

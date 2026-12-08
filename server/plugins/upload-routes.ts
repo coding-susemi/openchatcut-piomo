@@ -20,6 +20,7 @@ import {
 import { diskUpload } from './upload-route-storage.ts';
 import { handleImportUrl, handleUpload } from './upload-route-write.ts';
 import { updateYtDlp, ytDlpBinaryInfo } from './yt-dlp-binary.ts';
+import { handleYtDlpCookies } from './yt-dlp-cookies.ts';
 
 export { directR2UploadAllowed, maxUploadBytes } from './upload-route-http.ts';
 
@@ -312,5 +313,11 @@ export function registerUploadRoutes(
   });
   server.middlewares.use('/api/ytdlp/update', (req, res) => {
     if (requireEditorMutation(req, res)) void handleYtDlpUpdate(req, res);
+  });
+  server.middlewares.use('/api/ytdlp/cookies', (req, res) => {
+    const authorized = req.method === 'GET'
+      ? requireEditorRead(req, res)
+      : requireEditorMutation(req, res);
+    if (authorized) void handleYtDlpCookies(req, res);
   });
 }
