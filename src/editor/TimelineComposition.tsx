@@ -112,7 +112,11 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
   const trackIds = timelineTrackIds(state);
   const visualTracks = trackIds.filter((id) => trackKind(state, id) === 'video');
   // hidden track = fully disabled (no picture, no sound)
-  const visual = state.items.filter((it) => isVisualItemKind(it.kind) && visualTracks.includes(it.track) && !isHidden(it.track));
+  const environment = getRemotionEnvironment();
+  // A missing projected src means the preview decoder is not ready. Keep the
+  // item's timing in the graph, but never feed it to a shared run, GL or Video.
+  const waitingForSource = (it: TimelineItem) => environment.isPlayer && it.kind === 'video' && !it.src;
+  const visual = state.items.filter((it) => !waitingForSource(it) && isVisualItemKind(it.kind) && visualTracks.includes(it.track) && !isHidden(it.track));
   // Paint visual bottom-to-top. Timeline rows are stored top-to-bottom.
   const ordered = [...visual].sort((a, b) => a.track === b.track
     ? a.startFrame - b.startFrame
@@ -132,7 +136,6 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
   // Eliminate the "last frame stuck" caused by cold start of three media elements at the starting point of the cut point/transition window in the same frame.
   // Headless export renders deterministically frame by frame, preheating will only slow down the export, set to 0.
   // A 2s premount window multiplied the decoding cost of every 2K/4K clip; 1s still covers element warm-up.
-  const environment = getRemotionEnvironment();
   const premountFrames = environment.isRendering ? 0 : Math.round(state.fps * 1);
   const videoAudioGroups = continuousVideoAudioGroups(ordered, state.transitions, state.fps);
   const groupedVideoIds = new Set(videoAudioGroups.flatMap((group) => group.map((item) => item.id)));
@@ -142,7 +145,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
   // Other transitions keep the existing CSS approximation. Non-texturable
   // sources and missing custom shaders are explicit fallback states.
   const byId = new Map(state.items.map((it) => [it.id, it]));
-  const texturable = (it?: TimelineItem) => !!it && isRasterMediaKind(it.kind) && it.kind !== 'svg' && it.kind !== 'gif';
+  const texturable = (it?: TimelineItem) => !!it && !waitingForSource(it) && isRasterMediaKind(it.kind) && it.kind !== 'svg' && it.kind !== 'gif';
   const enabledTransitions = (state.transitions ?? []).filter((t) => t.enabled !== false);
   const visualTransitions = enabledTransitions.filter((t) => !isAudioTransition(t.type));
   type PreviewEdge = { type: CssTransitionType; frames: number; dir: TransitionDirection; line?: boolean; isolated: boolean };

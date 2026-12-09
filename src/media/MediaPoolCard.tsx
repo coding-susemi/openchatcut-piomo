@@ -97,11 +97,11 @@ function AssetPreview({ asset, fps, active, onLoadError, onLoadSuccess }: AssetP
     return <img src={asset.src} alt={asset.name} draggable={false} onError={() => onLoadError(asset.id)} onLoad={() => onLoadSuccess(asset.id)} />;
   }
   if (asset.kind === 'video') {
-    const media = active
+    const media = active && preview.previewSrc
       ? (
         <ReleasableVideo
-          key={preview.previewSrc ?? asset.src}
-          src={preview.previewSrc ?? asset.src}
+          key={preview.previewSrc}
+          src={preview.previewSrc}
           poster={preview.posterSrc}
           onReady={() => onLoadSuccess(asset.id)}
           onError={() => {

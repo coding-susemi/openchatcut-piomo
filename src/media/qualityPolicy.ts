@@ -136,7 +136,9 @@ export function defaultBitrateModeForQuality(mode: QualityMode = current): Video
 export function shouldPreferMasterPreview(
   mode: QualityMode = current,
   source: PreviewSourceMode = previewSource,
+  requiresProxy = false,
 ): boolean {
+  if (requiresProxy) return false;
   if (source === 'original') return true;
   if (source === 'proxy') return false;
   return qualityPolicy(mode).previewPreferMaster;
@@ -146,8 +148,16 @@ export function shouldPreferMasterPreview(
 export function shouldAutoRequestPreviewProxy(
   mode: QualityMode = current,
   source: PreviewSourceMode = previewSource,
+  requiresProxy = false,
 ): boolean {
+  if (requiresProxy) return true;
   if (source === 'original') return false;
   if (source === 'proxy') return true;
   return !qualityPolicy(mode).previewPreferMaster;
+}
+
+/** ffprobe codec_name, not a container: both H.264 and ProRes occur in MOV.
+ * HEVC support varies by device; a playback error overrides even a known codec. */
+export function browserUndecodableMaster(codec: string | undefined, playbackFailed = false): boolean {
+  return playbackFailed || !['h264', 'hevc', 'vp8', 'vp9', 'av1'].includes(codec?.toLowerCase() ?? '');
 }

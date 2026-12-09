@@ -5,9 +5,9 @@ import { requestCore } from '../media-core/client.ts';
 export interface VodSource {
   duration: number; width: number; height: number; fps: number; origin: number; alpha: boolean;
 }
-export async function probeVodSource(file: string, signal: AbortSignal): Promise<VodSource> {
+export async function probeVodSource(file: string, signal: AbortSignal): Promise<VodSource & { codec: string }> {
   const { stdout } = await runPreviewProcess(ffprobeBin(), ['-v', 'error', '-select_streams', 'v:0',
-    '-show_entries', 'stream=width,height,avg_frame_rate,r_frame_rate,duration,pix_fmt:stream_tags=alpha_mode:format=duration,start_time',
+    '-show_entries', 'stream=codec_name,width,height,avg_frame_rate,r_frame_rate,duration,pix_fmt:stream_tags=alpha_mode:format=duration,start_time',
     '-of', 'json', file], signal, 30000);
   const { streams, format } = JSON.parse(stdout);
   const s = streams?.[0];
@@ -15,7 +15,7 @@ export async function probeVodSource(file: string, signal: AbortSignal): Promise
   const fps = rate(s?.avg_frame_rate) || rate(s?.r_frame_rate);
   const duration = Number(s?.duration) || Number(format?.duration);
   if (![fps, duration, s?.width, s?.height].every(n => Number.isFinite(n) && n > 0)) throw Error('invalid video metadata');
-  return { duration, width: s.width, height: s.height, fps, origin: Number(format.start_time) || 0,
+  return { duration, codec: s.codec_name ?? '', width: s.width, height: s.height, fps, origin: Number(format.start_time) || 0,
     alpha: /^(?:yuva|gbrap|rgba|argb|bgra|abgr|ya)/i.test(s.pix_fmt) || s.tags?.alpha_mode === '1' };
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { TimelineItem } from '../editor/types';
 import { sourceFrameAt } from '../editor/sourceLimit';
+import { usePreviewMediaSource } from '../media/previewMedia';
 import type { TrackingPoint, TrackingRegion } from './types';
 import { INITIAL_TRACKING_ZOOM, nextTrackingZoom } from './zoom';
 
@@ -59,8 +60,10 @@ export function TrackingRegionPicker({ item, fps, region, points, disabled, onCh
   const [drag, setDrag] = useState<DragOrigin | null>(null);
   const { pickerRef, zoom, origin } = useTrackingZoom();
   const aspectRatio = (item.width ?? 16) / (item.height ?? 9);
+  const time = sourceFrameAt(item, 0) / fps;
+  const preview = usePreviewMediaSource(item.src, true, time);
   const seekToStart = () => {
-    if (videoRef.current) videoRef.current.currentTime = Math.max(FIRST_RENDERABLE_TIME, sourceFrameAt(item, 0) / fps);
+    if (videoRef.current) videoRef.current.currentTime = Math.max(FIRST_RENDERABLE_TIME, time - preview.offset);
   };
   const pointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (disabled) return;
@@ -82,7 +85,8 @@ export function TrackingRegionPicker({ item, fps, region, points, disabled, onCh
   return (
     <div ref={pickerRef} className="cc-tracking-picker" style={{ aspectRatio }}>
       <div className="cc-tracking-zoom" style={{ transform: `scale(${zoom})`, transformOrigin: `${origin.x * 100}% ${origin.y * 100}%` }}>
-        <video ref={videoRef} src={item.src} muted playsInline preload="auto" onLoadedMetadata={seekToStart} />
+        {preview.previewSrc && <video ref={videoRef} src={preview.previewSrc} muted playsInline preload="auto"
+          onError={preview.requestFallback} onLoadedMetadata={seekToStart} />}
         <div className={`cc-tracking-hit-area${disabled ? ' disabled' : ''}`}
           onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}>
           {!!path && <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
