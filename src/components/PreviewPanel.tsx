@@ -1,10 +1,11 @@
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
-import { Player, Thumbnail, type CallbackListener, type PlayerRef } from '@remotion/player';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { Thumbnail, type CallbackListener, type PlayerRef } from '@remotion/player';
 import { theme, themeAlpha } from '../theme';
-import { TimelineComposition } from '../editor/TimelineComposition';
+import { TimelineComposition, type TimelineCompositionProps } from '../editor/TimelineComposition';
 import type { SelectedPreviewStatus, SelectedPreviewStatusListener } from '../gl/previewAdapter';
 import {
   captionTrackEntries,
+  isAudioTransition,
   type ProjectDoc,
   type ClipTransform,
   type KeyframeProp,
@@ -26,6 +27,8 @@ import { Icon } from './icons';
 import { useT } from '../i18n/locale';
 import { ReviewCommentsButton, type ReviewOpenRequest } from '../review/ReviewCommentsButton';
 import { usePreviewProjectDoc } from '../media/previewMedia';
+import { useContentStableProject, useContentStableTimeline } from '../editor/selectionStable';
+import { PreviewPlayerSurface } from './preview/PreviewPlayerSurface';
 import {
   getPreviewSourceMode,
   setPreviewSourceMode,
@@ -34,7 +37,6 @@ import {
 } from '../media/qualityPolicy';
 import type { SlipPreview } from '../editor/slip';
 import { SlipTwoUpPreview } from './SlipTwoUpPreview';
-import { PREVIEW_SHARED_AUDIO_TAGS } from './previewAudioPool';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
 import { PreviewTransformOverlay } from './preview/PreviewTransformOverlay';
 import { fitPreviewCanvasSize, previewPaddedClientSize, previewStageContentSize, type PreviewCanvasSize } from './preview/previewCanvasGeometry';
@@ -116,21 +118,38 @@ export const PreviewPanel = memo(function PreviewPanel({
   hoverPreviewFrame = null,
 }: PreviewPanelProps) {
   const t = useT();
+  const stableProject = useContentStableProject(project);
+  const stableState = useContentStableTimeline(state);
   const renderProject = useMemo<ProjectDoc>(() => ({
-    ...project,
-    timelines: project.timelines.map((timeline) => timeline.id === timelineId
-      ? { ...timeline, ...state, id: timeline.id, name: timeline.name, order: timeline.order }
+    ...stableProject,
+    timelines: stableProject.timelines.map((timeline) => timeline.id === timelineId
+      ? { ...timeline, ...stableState, id: timeline.id, name: timeline.name, order: timeline.order }
       : timeline),
-  }), [project, state, timelineId]);
+  }), [stableProject, stableState, timelineId]);
   const preview = usePreviewProjectDoc(renderProject, timelineId);
   const duration = preview.plan.durationInFrames;
-  const playerInputProps = useMemo(() => ({
+  const statusListenerRef = useRef(onSelectedPreviewStatus);
+  useLayoutEffect(() => {
+    statusListenerRef.current = onSelectedPreviewStatus;
+  }, [onSelectedPreviewStatus]);
+  const stableStatusListener = useCallback<SelectedPreviewStatusListener>((status) => {
+    statusListenerRef.current?.(status);
+  }, []);
+  const selectionAffectsPlayer = useMemo(() => {
+    if (!selectedItem) return false;
+    if ((selectedItem.effects?.length ?? 0) > 0) return true;
+    return (state.transitions ?? []).some((transition) => transition.enabled !== false
+      && !isAudioTransition(transition.type)
+      && transition.incomingItemId === selectedItem.id);
+  }, [selectedItem, state.transitions]);
+  const playerSelectedItemId = selectionAffectsPlayer ? selectedItem?.id : undefined;
+  const playerInputProps = useMemo<TimelineCompositionProps>(() => ({
     state: preview.state,
     project: preview.project,
     timelineId,
-    selectedItemId: selectedItem?.id,
-    onSelectedPreviewStatus,
-  }), [preview.state, preview.project, timelineId, selectedItem?.id, onSelectedPreviewStatus]);
+    ...(playerSelectedItemId ? { selectedItemId: playerSelectedItemId } : {}),
+    onSelectedPreviewStatus: stableStatusListener,
+  }), [preview.state, preview.project, timelineId, playerSelectedItemId, stableStatusListener]);
   const thumbnailInputProps = useMemo(() => ({
     state: preview.state,
     project: preview.project,
@@ -360,28 +379,14 @@ export const PreviewPanel = memo(function PreviewPanel({
             });
             if (source) preview.requestFallback(source.src);
           }}>
-            <Player
-              ref={playerRef}
-              component={TimelineComposition}
+            <PreviewPlayerSurface
+              playerRef={playerRef}
               inputProps={playerInputProps}
               durationInFrames={duration}
-              fps={state.fps}
-              compositionWidth={state.width}
-              compositionHeight={state.height}
-              numberOfSharedAudioTags={PREVIEW_SHARED_AUDIO_TAGS}
-              // Full screen black: WebKit legacy full screen div does not automatically blacken the background, and the page checkerboard will be revealed on both sides.
-              style={{ width: '100%', height: '100%', backgroundColor: fullscreen ? '#000' : undefined }}
-              controls={fullscreen}
-              // Playback runs only through the timeline transport
-              // (play/pause button + Space shortcut), not the player itself. clickToPlay
-              // off = clicking the frame doesn't toggle; spaceKeyToPlayOrPause off = the app
-              // shortcut is the single Space handler (the Player's own handler would
-              // double-toggle it to a no-op).
-              clickToPlay={fullscreen}
-              spaceKeyToPlayOrPause={false}
-              acknowledgeRemotionLicense
-              // No loop: playback stops at the final frame (editor convention).
-              // Restart by pressing play again.
+              fps={preview.state.fps}
+              compositionWidth={preview.state.width}
+              compositionHeight={preview.state.height}
+              fullscreen={fullscreen}
             />
             {!fullscreen && hoverPreviewFrame !== null && (
               <div className="cc-preview-hover-frame" aria-label={t('时间线悬停预览')}>

@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { useAutoMusicAnalysis } from '../audio/intelligence/useAutoMusicAnalysis';
 import { isolateVoiceOnSrc } from '../audio/isolateVoice';
 import { normalizeSelectedLoudness } from '../audio/normalizeSelectedLoudness';
@@ -87,7 +88,15 @@ function useEditorUiStage(props: EditorProps, base: BaseStage, environment: Envi
     setShowVersions: dialogs.setShowVersions, setShowShortcuts: dialogs.setShowShortcuts,
     setChatCollapsed: panels.setChatCollapsed, selectAllTimelineContent: selection.selectAllTimelineContent,
   });
-  return { dialogs, persistence, panels, ingest, exportActions };
+  const chatToggle = useCallback(
+    () => panels.setChatCollapsed((collapsed) => !collapsed),
+    [panels.setChatCollapsed],
+  );
+  const openSettings = useCallback((route?: string) => {
+    dialogs.setSettingsRoute(route);
+    dialogs.setShowSettings(true);
+  }, [dialogs.setSettingsRoute, dialogs.setShowSettings]);
+  return { dialogs, persistence, panels, ingest, exportActions, chatToggle, openSettings };
 }
 
 type BaseStage = ReturnType<typeof useEditorBaseStage>;
@@ -107,7 +116,7 @@ function buildEditorWorkspaceViewProps(
   const { autoGradeBusy, autoGradeSession, autoGradeTargets, cancelAutoGrade, analyzeSelectedColor, applyAutoGrade, autoGradePreviewState, selectedAutoGrade } = environment.autoGrade;
   const { chatSeed, setChatSeed, showDesign, setShowDesign, showVersions, setShowVersions, showShortcuts, setShowShortcuts, showSettings, setShowSettings, settingsRoute, setSettingsRoute, shortcutApiRef, getPlayhead } = ui.dialogs;
   const { handleHome, resumeGeneration } = ui.persistence;
-  const { chatCollapsed, setChatCollapsed, panelLayout, inspectorCollapsed, setInspectorCollapsed, addTemplate } = ui.panels;
+  const { chatCollapsed, panelLayout, inspectorCollapsed, setInspectorCollapsed, addTemplate } = ui.panels;
   const { startAssetTranscription, ingestToPool, importMobileUpload, importToPool, dropExternalFilesToTimeline, addMediaAssetsToTimeline, importToCanvas, pasteMediaAssets, useMediaAI, useTemplateAI } = ui.ingest;
   const { exportJobs, activeExportJobs, exportOpen, setExportOpen, relinkMediaAsset } = ui.exportActions;
   return {
@@ -119,7 +128,7 @@ function buildEditorWorkspaceViewProps(
     versionHistory: showVersions ? { projectId: project.id, currentDoc: doc, onRestore: (d) => { commands.applyDoc(d); setShowVersions(false); }, onClose: () => setShowVersions(false) } : null,
     shortcutsDialog: showShortcuts ? { onClose: () => setShowShortcuts(false) } : null,
     settingsDialog: showSettings ? { onClose: () => { setShowSettings(false); setSettingsRoute(undefined); }, initialVendor: settingsRoute } : null,
-    chatPanel: { ctx: agentCtx, projectId: project.id, collapsed: chatCollapsed, onToggleCollapse: () => setChatCollapsed((v) => !v), onPreviewState: setPreviewState, seed: chatSeed, creativeMode, onCreativeModeChange: changeCreativeMode, onImportMedia: importToPool, onOpenSettings: (route?: string) => { setSettingsRoute(route); setShowSettings(true); } },
+    chatPanel: { ctx: agentCtx, projectId: project.id, collapsed: chatCollapsed, onToggleCollapse: ui.chatToggle, onPreviewState: setPreviewState, seed: chatSeed, creativeMode, onCreativeModeChange: changeCreativeMode, onImportMedia: importToPool, onOpenSettings: ui.openSettings },
     chatCollapsed,
     onResizeChat: panelLayout.resizeChat,
     libraryPanel: { semanticScopeId: project.id, templates: allTemplates, onAddTemplate: addTemplate, onAddAudio: (a) => commands.addAudio(a), playerRef, fps: state.fps, items: state.items, trackOptions, captionTracks, onSetCaptions: commands.setCaptions, onUpdateCaptions: commands.updateCaptions, onSetItemTranscript: commands.setItemTranscript, onToggleWord: commands.toggleWord, onCleanScript: commands.cleanScript, onSetGapCap: commands.setGapCap, onSetTranscriptPlayOrder: commands.setTranscriptPlayOrder, onReorderTrackItems: commands.reorderTrackItems, onClearEdits: commands.clearEdits, assets: state.assets ?? [], mediaFolders: doc.mediaFolders, usedAssetIds, offlineAssetIds, onAssetLoadError: (asset) => markMediaOffline(asset.src), onImportMedia: importToPool, onImportMobileMedia: importMobileUpload, onIngestDirectoryAsset: ingestToPool, onTranscribeAsset: startAssetTranscription, onAddMediaItem: (asset) => commands.addMediaItem(asset), onAddMediaAssetsToTimeline: addMediaAssetsToTimeline, onUseMediaAI: useMediaAI, onPasteMediaAssets: pasteMediaAssets, onCreateMediaFolder: commands.createMediaFolder, onRenameMediaFolder: commands.renameMediaFolder, onDeleteMediaFolder: commands.deleteMediaFolder, onMoveMediaAssets: commands.moveMediaAssets, onRenameMediaAsset: commands.renameMediaAsset, onRenameMediaAssets: commands.renameMediaAssets, onSetMediaAssetFavorite: commands.setMediaAssetFavorite, onSetMediaAssetsFavorite: commands.setMediaAssetsFavorite, onRemoveMediaAsset: commands.removeMediaAsset, onRemoveMediaAssets: commands.removeMediaAssets, onCreateCaptionTrack: commands.createCaptionTrack, getSequenceOptions, onAddSequence: (timelineId) => { const result = commands.addSequence(timelineId, { startFrame: getPlayhead() }); if (!result.ok) showAppToast(t(result.error), { error: true }); }, onRelinkMediaAsset: relinkMediaAsset, onAddSolid: () => commands.addSolidItem({ startFrame: getPlayhead() }), creativeMode, onCreativeModeChange: changeCreativeMode, onUseTemplateAI: useTemplateAI, selectedItem, onApplyTransition: (type, custom) => state.selectedId && commands.addTransition(state.selectedId, type, undefined, custom), onApplyFx: (assetId) => { if (!state.selectedId) return; const it = state.items.find((x) => x.id === state.selectedId); if (!it) return; const prev = it.effects ?? []; const next = [...prev.filter((e) => e.assetId !== assetId), { id: `fx_${assetId}`, assetId, overrides: {} }]; commands.setItemEffects(state.selectedId, next, serializableDefsFor(next)); }, onApplyZoom: (zoom) => state.selectedId && commands.setItemZoom(state.selectedId, zoom) },
