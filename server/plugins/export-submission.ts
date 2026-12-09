@@ -13,7 +13,8 @@ export interface AcceptedExportSubmission {
   cleanup(): Promise<void>;
 }
 
-/** The sole server-render acceptance boundary: all render-visible media is local before return. */
+/** Resolve and verify master identity before any derivative or missing-file preflight.
+ * Only the materialized master snapshot may escape this acceptance boundary. */
 export async function acceptExportSubmission(
   body: ExportRequest | null,
   mediaOptions: ServerExportMediaOptions = {},

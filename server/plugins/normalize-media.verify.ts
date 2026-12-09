@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { access, copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
@@ -12,14 +12,8 @@ import { seedKeystore } from '../keystore.ts';
 import { maxUploadBytes } from './upload-routes.ts';
 import { uploadMultipartPlugin } from './upload-multipart.ts';
 import {
-  createNormalizeAdmission,
-  normalizeMediaPlugin,
-  parseFrameRate,
-  playableDurationSeconds,
-  resolveNormalizeOutputPath,
-  resolveNormalizeTargetKey,
-  resolveStreamPlan,
-  type NormalizeEncodeContext,
+  createNormalizeAdmission, normalizeMediaPlugin, parseFrameRate, playableDurationSeconds,
+  resolveNormalizeOutputPath, resolveNormalizeTargetKey, resolveStreamPlan, type NormalizeEncodeContext,
 } from './normalize-media.ts';
 import { postNormalize, probeVideoFixture, waitFor } from './normalize-media-verify-helpers.ts';
 import { isIsolatedDevProfile, runtimeProfile } from '../runtime-profile.ts';
@@ -91,7 +85,6 @@ const existingTargetKey = await resolveNormalizeTargetKey('/alias/Clip.mp4', 'da
 assert.equal(existingTargetKey, '/actual/caf\u00e9.mp4');
 assert.equal(existingTargetRealpathCalls, 1, 'an existing target uses its own realpath without resolving its parent');
 
-
 // A failed hardware attempt retries libx264 with software decode: reusing
 // `-hwaccel qsv` makes the retry fail on the same QSV device error.
 {
@@ -100,10 +93,7 @@ assert.equal(existingTargetRealpathCalls, 1, 'an existing target uses its own re
   const qsvDecodeFailure = 'Error creating a MFX session: -9. '
     + 'No device available for decoder: device type qsv needed for codec h264_qsv.';
   await encodeTranscodedVideo(
-    ffmpegBin(),
-    { inputPath: 'vfr-source.mp4', hasAudio: true },
-    ['-c:a', 'copy'],
-    [fallbackOutputPath],
+    ffmpegBin(), { inputPath: 'vfr-source.mp4', hasAudio: true }, ['-c:a', 'copy'], [fallbackOutputPath],
     { targetW: 720, targetH: 1280, targetBitrate: 4_000_000, targetFps: 30, convertToCfr: true },
     fallbackOutputPath,
     {
@@ -129,6 +119,15 @@ for (const [name, binary] of [['ffmpeg', ffmpegBin()], ['ffprobe', ffprobeBin()]
   assert.equal(result.status, 0, `${name} binary is not executable: ${result.error?.message ?? result.stderr}`);
 }
 
+function ffmpegFixture(args: string[], operation: string): string {
+  const run = spawnSync(ffmpegBin(), ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...args], { encoding: 'utf8' });
+  assert.equal(run.status, 0, operation + ': ' + (run.error?.message ?? run.stderr));
+  return run.stdout.trim();
+}
+const videoBitstreamHash = (file: string) => ffmpegFixture([
+  '-i', file, '-map', '0:v:0', '-c:v', 'copy', '-f', 'hash', '-hash', 'sha256', '-',
+], 'hash video stream');
+
 const previousMediaDir = process.env.MEDIA_DIR;
 const previousUploadMax = process.env.UPLOAD_MAX_BYTES;
 const previousMultipartMax = process.env.UPLOAD_MULTIPART_MAX_BYTES;
@@ -151,62 +150,39 @@ try {
   delete process.env.UPLOAD_MAX_BYTES;
 
   const sourcePath = join(testDir, 'compatible-large-frame.mp4');
-  const generated = spawnSync(ffmpegBin(), [
-    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+  ffmpegFixture([
     '-f', 'lavfi', '-i', 'color=c=black:s=2048x1152:r=30',
     '-t', '0.2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an',
     '-movflags', '+faststart', sourcePath,
-  ], { encoding: 'utf8' });
-  assert.equal(generated.status, 0, `failed to generate ingest fixture: ${generated.stderr}`);
+  ], 'generate large-frame fixture');
 
   const audioOnlySourcePath = join(testDir, 'compatible-video-pcm-audio.mov');
-  const generatedAudioOnly = spawnSync(ffmpegBin(), [
-    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+  ffmpegFixture([
     '-f', 'lavfi', '-i', 'color=c=blue:s=640x360:r=60000/1001',
     '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000',
     '-t', '0.25', '-shortest',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
     '-c:a', 'pcm_s16le',
     audioOnlySourcePath,
-  ], { encoding: 'utf8' });
-  assert.equal(generatedAudioOnly.status, 0, `failed to generate audio-only conversion fixture: ${generatedAudioOnly.stderr}`);
-  const sourceVideoHashResult = spawnSync(ffmpegBin(), [
-    '-nostdin', '-hide_banner', '-loglevel', 'error',
-    '-i', audioOnlySourcePath,
-    '-map', '0:v:0', '-c:v', 'copy',
-    '-f', 'hash', '-hash', 'sha256', '-',
-  ], { encoding: 'utf8' });
-  assert.equal(sourceVideoHashResult.status, 0, `failed to hash source video stream: ${sourceVideoHashResult.stderr}`);
-  const sourceVideoHash = sourceVideoHashResult.stdout.trim();
+  ], 'generate PCM-audio fixture');
+  const audioMasterBytes = await readFile(audioOnlySourcePath);
+  const sourceVideoHash = videoBitstreamHash(audioOnlySourcePath);
 
   const vfrSourcePath = join(testDir, 'unequal-pts.mp4');
-  const generatedVfr = spawnSync(ffmpegBin(), [
-    '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+  ffmpegFixture([
     '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=15:duration=1.2',
     '-vf', 'setpts=(floor(N/2)*3+mod(N\\,2))/(15*TB)',
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
     '-fps_mode', 'vfr', '-an', '-movflags', '+faststart',
     vfrSourcePath,
-  ], { encoding: 'utf8' });
-  assert.equal(generatedVfr.status, 0, `failed to generate unequal-PTS VFR fixture: ${generatedVfr.stderr}`);
+  ], 'generate VFR fixture');
   const sourceVfrProbe = probeVideoFixture(vfrSourcePath);
   assert.ok(
     Math.abs(sourceVfrProbe.avgFrameRate - sourceVfrProbe.nominalFrameRate) > 0.5,
     'fixture must expose genuinely unequal cadence through ffprobe',
   );
 
-  const concurrentNames = [
-    'shared.mov',
-    'other-0.mov',
-    'shared.mkv',
-    'other-1.mov',
-    'other-2.mov',
-    'other-3.mov',
-    'other-4.mov',
-    'other-5.mov',
-    'other-6.mov',
-    'other-7.mov',
-  ];
+  const concurrentNames = ['shared.mov', 'other-0.mov', 'shared.mkv', ...Array.from({ length: 7 }, (_, i) => 'other-' + (i + 1) + '.mov')];
   await Promise.all(
     [...concurrentNames, 'overflow.mov', 'recovery.mov'].map(
       (name) => copyFile(vfrSourcePath, join(testDir, name)),
@@ -220,9 +196,7 @@ try {
       observedAdmissionKeys.push(key);
       return routeAdmission.acquire(key);
     },
-    snapshot() {
-      return routeAdmission.snapshot();
-    },
+    snapshot: () => routeAdmission.snapshot(),
   };
   let encoderGate: Promise<void> | undefined;
   let failOutputPath: string | undefined;
@@ -231,10 +205,7 @@ try {
   let overlappingOutput = false;
   const activeOutputs = new Set<string>();
   const observedTempPaths: string[] = [];
-  const encoderHook = async (
-    context: NormalizeEncodeContext,
-    encode: () => Promise<void>,
-  ): Promise<void> => {
+  const encoderHook = async (context: NormalizeEncodeContext, encode: () => Promise<void>): Promise<void> => {
     observedTempPaths.push(context.tempPath);
     activeEncodes += 1;
     maxActiveEncodes = Math.max(maxActiveEncodes, activeEncodes);
@@ -254,15 +225,11 @@ try {
     }
   };
 
-
   server = await createServer({
     configFile: false,
     envDir: testDir,
     logLevel: 'silent',
-    plugins: [
-      uploadMultipartPlugin(),
-      normalizeMediaPlugin({ admission, encoderHook }),
-    ],
+    plugins: [uploadMultipartPlugin(), normalizeMediaPlugin({ admission, encoderHook })],
     server: { host: '127.0.0.1', port: 0 },
   });
   await server.listen();
@@ -298,10 +265,10 @@ try {
     }
   }
   const transportSource = join(testDir, 'camera-real.mts');
-  const transport = spawnSync(ffmpegBin(), [
-    '-nostdin', '-v', 'error', '-y', '-i', sourcePath, '-c', 'copy', '-f', 'mpegts', transportSource,
-  ], { encoding: 'utf8' });
-  assert.equal(transport.status, 0, transport.stderr);
+  ffmpegFixture([
+    '-i', sourcePath, '-c', 'copy', '-f', 'mpegts', transportSource,
+  ], 'generate transport stream fixture');
+  const transportMasterBytes = await readFile(transportSource);
   const transportPreview = await postNormalize(origin, 'camera-real.mts', { preview: true });
   const transportPlan = await transportPreview.json();
   assert.equal(transportPreview.status, 200, JSON.stringify(transportPlan));
@@ -310,7 +277,9 @@ try {
   const transportResponse = await postNormalize(origin, 'camera-real.mts');
   const transportResult = await transportResponse.json();
   assert.equal(transportResponse.status, 200, JSON.stringify(transportResult));
-  assert.equal(transportResult.path, '/media/uploads/camera-real.mp4');
+  assert.equal(transportResult.path, '/media/uploads/camera-real.normalized.mp4');
+  assert.deepEqual(await readFile(transportSource), transportMasterBytes, 'remux must preserve the MTS master byte for byte');
+  assert.ok(probeVideoFixture(join(testDir, 'camera-real.normalized.mp4')).frameCount > 0);
   assert.equal(transportResult.mode, 'remux');
   observedTempPaths.length = 0;
 
@@ -325,6 +294,7 @@ try {
     assert.equal(response.status, status, await response.text());
   }
 
+  const vfrMasterBytes = await readFile(vfrSourcePath);
   const vfrResponse = await postNormalize(origin, 'unequal-pts.mp4', { targetFps: 24 });
   const vfrText = await vfrResponse.text();
   assert.equal(vfrResponse.status, 200, vfrText);
@@ -344,7 +314,9 @@ try {
   assert.equal(vfr.normalized, true, 'detected VFR must traverse the route encoder');
   assert.match(vfr.reason, /variable frame rate detected/);
   assert.equal(vfr.variableFrameRate, false, 'the route must publish CFR output for detected VFR');
-  const outputVfrProbe = probeVideoFixture(vfrSourcePath);
+  assert.ok('path' in vfr && vfr.path === '/media/uploads/unequal-pts.normalized.mp4');
+  assert.deepEqual(await readFile(vfrSourcePath), vfrMasterBytes, 'CFR encoding must not overwrite the MP4 master');
+  const outputVfrProbe = probeVideoFixture(join(testDir, 'unequal-pts.normalized.mp4'));
   assert.ok(
     Math.abs(outputVfrProbe.duration - sourceVfrProbe.duration) <= Math.max(0.2, sourceVfrProbe.duration * 0.15),
     'VFR normalization preserves playable duration',
@@ -362,18 +334,10 @@ try {
   assert.equal(vfr.videoFrameCount, outputVfrProbe.frameCount);
   assert.ok(Math.abs(vfr.durationSeconds - outputVfrProbe.duration) < 0.1);
 
-
   const multipartResponse = await fetch(`${origin}/upload/multipart/init`, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      origin,
-    },
-    body: JSON.stringify({
-      name: '20GiB-boundary.mov',
-      size: DEFAULT_UPLOAD_MAX_BYTES,
-      partSize: 64 * 1024 ** 2,
-    }),
+    headers: { 'content-type': 'application/json', origin },
+    body: JSON.stringify({ name: '20GiB-boundary.mov', size: DEFAULT_UPLOAD_MAX_BYTES, partSize: 64 * 1024 ** 2 }),
   });
   const multipartText = await multipartResponse.text();
   assert.equal(multipartResponse.status, 200, multipartText);
@@ -385,52 +349,27 @@ try {
   });
   assert.equal(abortResponse.status, 200, await abortResponse.text());
 
-  const acceptedResponse = await fetch(`${origin}/api/normalize-media`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ src: '/media/uploads/compatible-large-frame.mp4' }),
-  });
+  const acceptedResponse = await postNormalize(origin, 'compatible-large-frame.mp4');
   const acceptedText = await acceptedResponse.text();
   assert.equal(acceptedResponse.status, 200, acceptedText);
-  const accepted = JSON.parse(acceptedText) as {
-    normalized: boolean;
-    path: string;
-    width: number;
-    height: number;
-  };
+  const accepted = JSON.parse(acceptedText) as { normalized: boolean; path: string; width: number; height: number };
   assert.equal(accepted.normalized, false, 'compatible sources are not optimized merely for exceeding 1920px');
   assert.equal(accepted.path, '/media/uploads/compatible-large-frame.mp4');
   assert.deepEqual([accepted.width, accepted.height], [2048, 1152]);
 
-  const audioOnlyResponse = await fetch(`${origin}/api/normalize-media`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ src: '/media/uploads/compatible-video-pcm-audio.mov', targetFps: 24 }),
-  });
+  const audioOnlyResponse = await postNormalize(origin, 'compatible-video-pcm-audio.mov', { targetFps: 24 });
   const audioOnlyText = await audioOnlyResponse.text();
   assert.equal(audioOnlyResponse.status, 200, audioOnlyText);
   const audioOnly = JSON.parse(audioOnlyText) as { normalized: boolean; path: string; fps: number };
   assert.equal(audioOnly.normalized, true);
-  assert.equal(audioOnly.path, '/media/uploads/compatible-video-pcm-audio.mp4');
+  assert.equal(audioOnly.path, '/media/uploads/compatible-video-pcm-audio.normalized.mp4');
+  assert.deepEqual(await readFile(audioOnlySourcePath), audioMasterBytes, 'audio conversion must preserve the MOV master');
   assert.ok(audioOnly.fps > 59 && audioOnly.fps <= 60, 'default import preserves the source 59.94/60 cadence');
-  const audioOnlyOutputPath = join(testDir, 'compatible-video-pcm-audio.mp4');
-  const outputVideoHashResult = spawnSync(ffmpegBin(), [
-    '-nostdin', '-hide_banner', '-loglevel', 'error',
-    '-i', audioOnlyOutputPath,
-    '-map', '0:v:0', '-c:v', 'copy',
-    '-f', 'hash', '-hash', 'sha256', '-',
-  ], { encoding: 'utf8' });
-  assert.equal(outputVideoHashResult.status, 0, `failed to hash normalized video stream: ${outputVideoHashResult.stderr}`);
-  assert.equal(
-    outputVideoHashResult.stdout.trim(),
-    sourceVideoHash,
-    'audio compatibility conversion must stream-copy the original video bitstream',
-  );
+  const audioOnlyOutputPath = join(testDir, 'compatible-video-pcm-audio.normalized.mp4');
+  assert.equal(videoBitstreamHash(audioOnlyOutputPath), sourceVideoHash,
+    'audio compatibility conversion must stream-copy the original video bitstream');
   const outputProbeResult = spawnSync(ffprobeBin(), [
-    '-v', 'error',
-    '-show_entries', 'stream=codec_type,codec_name',
-    '-of', 'json',
-    audioOnlyOutputPath,
+    '-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', audioOnlyOutputPath,
   ], { encoding: 'utf8' });
   assert.equal(outputProbeResult.status, 0, `failed to probe normalized streams: ${outputProbeResult.stderr}`);
   const outputProbePayload: unknown = JSON.parse(outputProbeResult.stdout);
@@ -444,22 +383,10 @@ try {
   assert.equal(outputStreams.find((stream) => stream.codec_type === 'audio')?.codec_name, 'aac');
 
   await copyFile(sourcePath, join(testDir, 'explicitly-optimized.mp4'));
-  const optimizedResponse = await fetch(`${origin}/api/normalize-media`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      src: '/media/uploads/explicitly-optimized.mp4',
-      targetFps: 30,
-      optimize: true,
-    }),
-  });
+  const optimizedResponse = await postNormalize(origin, 'explicitly-optimized.mp4', { targetFps: 30, optimize: true });
   const optimizedText = await optimizedResponse.text();
   assert.equal(optimizedResponse.status, 200, optimizedText);
-  const optimized = JSON.parse(optimizedText) as {
-    normalized: boolean;
-    width: number;
-    height: number;
-  };
+  const optimized = JSON.parse(optimizedText) as { normalized: boolean; path: string; width: number; height: number };
   assert.equal(optimized.normalized, true, 'optimize:true retains the prior explicit optimization path');
   assert.equal(Math.max(optimized.width, optimized.height), 1920);
 
@@ -470,16 +397,13 @@ try {
   const gate = Promise.withResolvers<void>();
   encoderGate = gate.promise;
   releaseEncoderGate = gate.resolve;
-  const activeRequests = concurrentNames.slice(0, 2).map((name) => (
-    postNormalize(origin, name, { optimize: true })
-  ));
+  const optimize = (name: string) => postNormalize(origin, name, { optimize: true });
+  const activeRequests = concurrentNames.slice(0, 2).map(optimize);
   await waitFor(
     () => activeEncodes === 2,
     'two normalize requests did not enter the production encoder wrapper',
   );
-  const queuedRequests = concurrentNames.slice(2).map((name) => (
-    postNormalize(origin, name, { optimize: true })
-  ));
+  const queuedRequests = concurrentNames.slice(2).map(optimize);
   await waitFor(
     () => admission.snapshot().queued === 8,
     'normalize requests did not fill the production queue',
@@ -506,7 +430,7 @@ try {
   assert.equal(maxActiveEncodes, 2, 'the real route must never exceed two active encoders');
   assert.equal(overlappingOutput, false, 'requests publishing the same canonical stem must not overlap');
   assert.equal(observedTempPaths.length, concurrentNames.length);
-  const sharedTargetKey = await resolveNormalizeTargetKey(join(testDir, 'shared.mp4'));
+  const sharedTargetKey = await resolveNormalizeTargetKey(join(testDir, 'shared.normalized.mp4'));
   assert.equal(
     observedAdmissionKeys.filter((key) => key === sharedTargetKey).length,
     2,
@@ -520,7 +444,7 @@ try {
   assert.deepEqual(admission.snapshot(), { active: 0, queued: 0 });
 
   observedTempPaths.length = 0;
-  const recoveryOutputPath = join(testDir, 'recovery.mp4');
+  const recoveryOutputPath = join(testDir, 'recovery.normalized.mp4');
   failOutputPath = recoveryOutputPath;
   const failedResponse = await postNormalize(origin, 'recovery.mov', { optimize: true });
   const failedText = await failedResponse.text();
@@ -537,7 +461,7 @@ try {
   await assert.rejects(access(failedTempPath), { code: 'ENOENT' });
   await assert.rejects(access(recoveryOutputPath), { code: 'ENOENT' });
   assert.equal(
-    (await readdir(testDir)).some((name) => name.startsWith('.recovery.norm-')),
+    (await readdir(testDir)).some((name) => name.startsWith('.recovery.normalized.norm-')),
     false,
     'failed normalization must leave no partial temp output',
   );

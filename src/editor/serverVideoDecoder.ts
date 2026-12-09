@@ -71,5 +71,5 @@ export function offthreadTrimBefore(trimBefore: number | undefined, fps: number)
  */
 export function offthreadVideoTransparent(src: string): boolean {
   const path = src.split(/[?#]/, 1)[0] ?? '';
-  return /\.webm$/i.test(path);
+  return /\.webm$/i.test(path) || (/\.mov$/i.test(path) && src.endsWith('#master-alpha'));
 }

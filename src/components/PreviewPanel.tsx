@@ -256,7 +256,8 @@ export const PreviewPanel = memo(function PreviewPanel({
             onSeek={(frame) => playerRef.current?.seekTo(frame)}
           />
           {state.items.length > 0 && (
-            <PreviewSourceToggle />
+            <PreviewSourceToggle clip={selectedItem?.kind === 'video' && selectedItem.src
+              ? { id: selectedItem.id, src: selectedItem.src } : undefined} />
           )}
           {state.items.length > 0 && (
             <button type="button" onClick={() => setShowSafe((v) => !v)} aria-pressed={showSafe}

@@ -9,6 +9,7 @@ import { resetChatWriteQueues } from './chat-persist';
 import type { ProjectDoc, TimelineState } from '../editor/types';
 import { CURRENT_PROJECT_VERSION, PROJECT_TIMEBASE } from '../../shared/project-version';
 import { v8Timeline } from './migrations/v3-to-v8';
+import { projectMasterUris } from '../../shared/project-master-uris';
 import {
   kvGet as idbGet,
   kvKeys as idbKeys,
@@ -67,7 +68,7 @@ async function persistProjectSnapshot(
 export const projectSaveCoordinator = new SaveCoordinator(persistProjectSnapshot);
 
 function v8Snapshot(doc: ProjectDoc): ProjectDoc {
-  return { ...doc, version: CURRENT_PROJECT_VERSION, timebase: PROJECT_TIMEBASE, timelines: doc.timelines.map(tl => v8Timeline(tl)) };
+  return projectMasterUris({ ...doc, version: CURRENT_PROJECT_VERSION, timebase: PROJECT_TIMEBASE, timelines: doc.timelines.map(tl => v8Timeline(tl)) });
 }
 
 /** Test helper: wipe in-memory fallback (no-op when IDB is real). */

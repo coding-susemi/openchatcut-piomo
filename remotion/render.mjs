@@ -9,7 +9,7 @@ import {
   h264FfmpegOverride,
   remotionHardwareAcceleration,
   resolveH264VideoBitrate,
-  resolveOffthreadVideoThreads,
+  resolveOffthreadVideoThreads as offthreadVideoThreads,
   resolveRenderConcurrency,
   withEncoderProfileFallback,
   h264HardwareSupportsDimensions,
@@ -20,9 +20,30 @@ import { assertMaterializedRenderSnapshot, normalizeH264Profile } from './render
 import { getServeUrl } from './serve-bundle.mjs';
 import {
   COMPOSITION_ID, binariesDirectory, browserExecutable, remotionCancelSignal,
-  renderTimeoutInMilliseconds, serverInputProps,
+  renderTimeoutInMilliseconds,
 } from './render-environment.mjs';
 import { renderMediaWithAlignedAudio } from './render-audio.mjs';
+import { resolveServerVideoDecoder } from './video-decoder.mjs';
+
+function serverInputProps(props) {
+  const timelines = new Map((props.project?.timelines ?? []).map(t=>[t.id,t]));
+  const seen = new Set();
+  const sources = [];
+  const visit = t => {
+    if (!t || seen.has(t.id)) return;
+    seen.add(t.id);
+    for (const item of t.items ?? []) {
+      if (item.src) sources.push(item.src);
+      if (item.kind === 'sequence') visit(timelines.get(item.timelineId));
+    }
+  };
+  visit(timelines.get(props.timelineId) ?? props.state);
+  if (sources.some(src=>/\.(?:normalized\.mp4|alpha\.webm)(?:[?#]|$)|^\/api\/preview-proxy/.test(src))) {
+    throw Error('Render requires materialized masters; relink the original media');
+  }
+  const nativeMaster = sources.some(src=>/\.(?:mov|mkv|avi|wmv|mts|m2ts)(?:[?#]|$)/i.test(src));
+  return {...props,serverVideoDecoder:resolveServerVideoDecoder({nativeMaster})};
+}
 
 export { prebuildServeBundle, setUploadsDirProvider } from './serve-bundle.mjs';
 

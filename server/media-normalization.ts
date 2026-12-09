@@ -65,10 +65,11 @@ export function createNormalizeTempPath(
   return join(dirname(outputPath), `.${outputName}.norm-${createId()}.tmp.mp4`);
 }
 
-export function resolveNormalizeOutputPath(inputPath: string): string {
+/** The legacy filename helper remains available; ingest always requests a retained-master target. */
+export function resolveNormalizeOutputPath(inputPath: string, preserveInput = false): string {
   const inputName = basename(inputPath);
   const stem = basename(inputName, extname(inputName));
-  return join(dirname(inputPath), `${stem}.mp4`);
+  return join(dirname(inputPath), preserveInput ? `${stem}.normalized.mp4` : `${stem}.mp4`);
 }
 
 type ResolveRealpath = (path: string) => Promise<string>;

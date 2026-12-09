@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { probeVodSource, type VodSource } from './vod-proxy/gopIndex.ts';
+import { needsVodAtIngest } from './preview-proxy.ts';
 import { stat } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { ffmpegBin, ffprobeBin } from './media-binaries.ts';
@@ -16,6 +18,8 @@ export interface LocalMediaImport {
   src: string;
   storedName: string;
   contentHash: string;
+  proxyKind?: 'vod';
+  masterProbe?: VodSource;
 }
 
 /** Sources above this size skip the full-file SHA-256: the second pass over
@@ -119,12 +123,16 @@ export async function importLocalMedia(
     ? ''
     : normalizeSha256Hash(await dependencies.hashFile(sourcePath));
   if (contentHash !== '' && !contentHash) throw new Error('local media hash must be a SHA-256 hex digest');
+  const masterProbe = /\.(?:mov|mp4|m4v|webm|mkv|avi|mts|m2ts|ts|wmv|mpeg|mpg|3gp|3g2)$/i.test(extension)
+    ? await probeVodSource(sourcePath, AbortSignal.timeout(30000)).catch(() => undefined) : undefined;
+  const vod = masterProbe && await needsVodAtIngest({file:sourcePath,name:storedName,source:sourceInfo},
+    {...masterProbe,durationMs:masterProbe.duration*1000},AbortSignal.timeout(30000));
   const finalInfo = await dependencies.stat(sourcePath);
   if (!finalInfo.isFile() || finalInfo.size !== sourceInfo.size || finalInfo.mtimeMs !== sourceInfo.mtimeMs) {
     throw new Error('local media source changed during import');
   }
   await dependencies.registerReference(directory, storedName, sourcePath);
-  return { src: `/media/uploads/${storedName}`, storedName, contentHash };
+  return { src: `/media/uploads/${storedName}`, storedName, contentHash, ...(vod ? { proxyKind: 'vod', masterProbe } as const : {}) };
 }
 
 /** Return null for ordinary MOV files and never replace or remove the original. */

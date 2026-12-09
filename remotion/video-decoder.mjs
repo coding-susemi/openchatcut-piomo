@@ -32,14 +32,15 @@
 export const SERVER_VIDEO_DECODERS = Object.freeze(['webcodecs', 'offthread']);
 
 /**
- * @param {{ platform?: string, override?: string | undefined }} [options]
+ * @param {{ platform?: string, override?: string | undefined, nativeMaster?: boolean }} [options]
  * @returns {ServerVideoDecoder}
  */
 export function resolveServerVideoDecoder({
   platform = process.platform,
+  nativeMaster = false,
   override = process.env.CC_RENDER_VIDEO_DECODER,
 } = {}) {
   const requested = typeof override === 'string' ? override.trim().toLowerCase() : '';
   if (requested === 'webcodecs' || requested === 'offthread') return requested;
-  return platform === 'win32' ? 'offthread' : 'webcodecs';
+  return platform === 'win32' || nativeMaster ? 'offthread' : 'webcodecs';
 }

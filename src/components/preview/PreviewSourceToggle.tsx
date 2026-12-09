@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { theme } from '../../theme';
+import { getClipPreviewAttached, setClipPreviewAttached, subscribeClipPreview } from '../../media/previewMedia';
 import { useT } from '../../i18n/locale';
 import {
   getPreviewSourceMode,
@@ -10,9 +11,11 @@ import {
 
 const PREVIEW_SOURCE_CYCLE: readonly PreviewSourceMode[] = ['auto', 'original', 'proxy'];
 
-export function PreviewSourceToggle() {
+export function PreviewSourceToggle({ clip }: { clip?: {id:string; src:string} }) {
   const t = useT();
-  const mode = useSyncExternalStore(subscribeQualityMode, getPreviewSourceMode, getPreviewSourceMode);
+  const globalMode = useSyncExternalStore(subscribeQualityMode, getPreviewSourceMode, getPreviewSourceMode);
+  const attached = useSyncExternalStore(subscribeClipPreview, () => clip && getClipPreviewAttached(clip.id), () => undefined);
+  const mode = !clip ? globalMode : attached === undefined ? 'auto' : attached ? 'proxy' : 'original';
   const label = mode === 'original' ? t('高清') : mode === 'proxy' ? t('流畅') : t('自动');
   const title = mode === 'original'
     ? t('高清：显示原始素材，画质最好，可能更吃性能')
@@ -24,7 +27,9 @@ export function PreviewSourceToggle() {
       type="button"
       onClick={() => {
         const index = PREVIEW_SOURCE_CYCLE.indexOf(mode);
-        setPreviewSourceMode(PREVIEW_SOURCE_CYCLE[(index + 1) % PREVIEW_SOURCE_CYCLE.length]!);
+        const next = PREVIEW_SOURCE_CYCLE[(index + 1) % PREVIEW_SOURCE_CYCLE.length]!;
+        if (clip) void setClipPreviewAttached(clip.id, next === 'auto' ? undefined : next === 'proxy', clip.src);
+        else setPreviewSourceMode(next);
       }}
       title={title}
       aria-label={title}
@@ -35,7 +40,7 @@ export function PreviewSourceToggle() {
         color: mode === 'auto' ? theme.textDim : theme.text,
       }}
     >
-      {t('预览画质')}: {label}
+      {clip ? t('片段') : t('预览画质')}: {label}
     </button>
   );
 }

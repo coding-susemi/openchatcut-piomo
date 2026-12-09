@@ -6,7 +6,7 @@ import {
   shouldPreferMasterPreview,
   subscribeQualityMode,
 } from './qualityPolicy';
-import type { ProjectDoc, TimelineState } from '../editor/types';
+import type { ProjectDoc, TimelineItem, TimelineState } from '../editor/types';
 import { resolveTimelineRenderPlan } from '../editor/sequenceGraph';
 import { isPreviewable } from './clipPreview';
 
@@ -21,7 +21,7 @@ export interface PreviewProxySource {
 
 export type PreviewProxyReadiness =
   | { status: 'not-needed'; reason: string }
-  | { status: 'ready'; reason: string; previewSrc: string }
+  | { status: 'ready'; reason: string; previewSrc: string; thumbnailSrc?: string }
   | { status: 'failed'; reason: string; error: string };
 
 export interface PreviewProxyResponse {
@@ -42,6 +42,30 @@ interface ProxyEntry {
 }
 
 const proxyEntries = new Map<string, ProxyEntry>();
+// Runtime-only overrides: never store a chunk/playlist URL or offset in the editable document.
+const clipModes = new Map<string, boolean>();
+const attachmentListeners = new Set<() => void>();
+export const getClipPreviewAttached = (clipId: string) => clipModes.get(clipId);
+export function subscribeClipPreview(listener: () => void) {
+  attachmentListeners.add(listener);
+  return () => { attachmentListeners.delete(listener); };
+}
+export function setClipPreviewAttached(clipId: string, attached: boolean | undefined, src?: string) {
+  if (attached === undefined) clipModes.delete(clipId); else clipModes.set(clipId, attached);
+  for (const listener of attachmentListeners) listener();
+  if (src) {
+    notify(proxyEntry(src));
+    // An explicit clip attachment must fetch even with global preview set to original.
+    if (attached) return requestPreviewProxy(src, true);
+  } else {
+    for (const entry of proxyEntries.values()) notify(entry);
+  }
+}
+export function clipPreviewSrc(id: string, src: string, proxy: PreviewProxyState) {
+  if (clipModes.get(id) === false) return src;
+  if (clipModes.get(id) && proxy.status === 'ready') return proxy.previewSrc;
+  return resolvePreviewSrc(src, proxy);
+}
 
 function proxyEntry(src: string): ProxyEntry {
   let entry = proxyEntries.get(src);
@@ -187,7 +211,9 @@ export function usePreviewMediaSource(src: string | undefined, enabled = true) {
   const sources = useMemo(() => source ? [source] : [], [source]);
   const revision = useProxySources(sources);
   const proxy = stateFor(source || undefined, shouldAutoRequestPreviewProxy());
-  const previewSrc = resolvePreviewSrc(src, proxy);
+  // HTMLVideoElement on pool thumbnails cannot demux an HLS playlist on all desktop platforms.
+  const previewSrc = !shouldPreferMasterPreview() && proxy.status === 'ready' && proxy.thumbnailSrc
+    ? proxy.thumbnailSrc : resolvePreviewSrc(src, proxy);
   return {
     sourceSrc: src,
     previewSrc,
@@ -200,6 +226,12 @@ export function usePreviewMediaSource(src: string | undefined, enabled = true) {
   };
 }
 
+export function projectPlaybackItem(item: TimelineItem): TimelineItem {
+  if (item.kind !== 'video' || !item.src) return item;
+  const previewSrc = clipPreviewSrc(item.id, item.src, stateFor(item.src, shouldAutoRequestPreviewProxy()));
+  return previewSrc && previewSrc !== item.src ? { ...item, src: previewSrc } : item;
+}
+
 export function usePreviewTimelineState(state: TimelineState) {
   const sources = useMemo(() => [...new Set(state.items
     .filter((item) => item.kind === 'video' && isPreviewable(item.src))
@@ -209,12 +241,7 @@ export function usePreviewTimelineState(state: TimelineState) {
     void revision; // recompute when the proxy cache bumps (proxies live in module state)
     return {
       ...state,
-      items: state.items.map((item) => {
-        if (item.kind !== 'video' || !item.src) return item;
-        const proxy = stateFor(item.src, shouldAutoRequestPreviewProxy());
-        const previewSrc = resolvePreviewSrc(item.src, proxy);
-        return previewSrc && previewSrc !== item.src ? { ...item, src: previewSrc } : item;
-      }),
+      items: state.items.map(projectPlaybackItem),
     };
   }, [state, revision]);
   const proxies = sources.map((src) => ({ src, proxy: stateFor(src, shouldAutoRequestPreviewProxy()) }));
@@ -241,12 +268,7 @@ export function usePreviewProjectDoc(project: ProjectDoc, timelineId: string) {
       ...project,
       timelines: project.timelines.map((timeline) => ({
         ...timeline,
-        items: timeline.items.map((item) => {
-          if (item.kind !== 'video' || !item.src) return item;
-          const proxy = stateFor(item.src, shouldAutoRequestPreviewProxy());
-          const previewSrc = resolvePreviewSrc(item.src, proxy);
-          return previewSrc && previewSrc !== item.src ? { ...item, src: previewSrc } : item;
-        }),
+        items: timeline.items.map(projectPlaybackItem),
       })),
     };
   }, [project, revision]);

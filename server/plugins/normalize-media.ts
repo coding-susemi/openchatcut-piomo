@@ -5,7 +5,7 @@ import { basename, extname, join } from 'node:path';
 import { stat } from 'node:fs/promises';
 import type { NormalizationInfo } from '../media-normalization-info.ts';
 import {
-  isSafeUploadName, resolveUploadFile, resolveUploadReference, uploadDir,
+  isSafeUploadName, resolveUploadFile, uploadDir,
 } from '../media-dir.ts';
 import {
   NormalizeAdmissionFullError,
@@ -192,7 +192,7 @@ async function normalizeVideoRequest(context: NormalizeRouteContext): Promise<vo
       inputPath: context.inputPath,
       publicSrc: context.src,
       outputPath: context.outputPath,
-      preserveInput: context.outputPath !== undefined,
+      preserveInput: true,
       force: context.body.force,
       optimize: context.body.optimize,
       forceCfr: context.body.forceCfr,
@@ -271,10 +271,7 @@ async function handleNormalizeRequest(
     sendJson(res, 200, { ok: true, path: src, normalized: false, ...info });
     return;
   }
-  const referenced = resolveUploadReference(name);
-  const outputPath = referenced
-    ? join(uploadDir(), `${basename(name, extension)}.normalized.mp4`)
-    : undefined;
+  const outputPath = join(uploadDir(), `${basename(name, extension)}.normalized.mp4`);
   await normalizeVideoRequest({ req, res, body, src, inputPath, outputPath, options, logger });
 }
 
