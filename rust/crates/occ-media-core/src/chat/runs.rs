@@ -100,12 +100,28 @@ fn disk(path: &Path) -> Result<Records<'static>> {
 pub enum Sorted {
     Memory(Vec<Record>),
     Disk(PathBuf),
+    OrderedRuns(Vec<PathBuf>),
 }
 impl Sorted {
     pub fn iter(&self) -> Result<Records<'_>> {
         match self {
             Self::Memory(v) => Ok(Box::new(v.iter().cloned().map(Ok))),
             Self::Disk(p) => disk(p),
+            Self::OrderedRuns(paths) => {
+                let mut paths = paths.iter();
+                let mut current: Option<Records<'static>> = None;
+                Ok(Box::new(std::iter::from_fn(move || {
+                    loop {
+                        if let Some(r) = current.as_mut().and_then(|s| s.next()) {
+                            return Some(r);
+                        }
+                        current = match disk(paths.next()?) {
+                            Ok(reader) => Some(reader),
+                            Err(e) => return Some(Err(e)),
+                        };
+                    }
+                })))
+            }
         }
     }
 }
@@ -113,6 +129,8 @@ impl Sorted {
 pub struct Sorter {
     records: Vec<Record>,
     paths: Vec<PathBuf>,
+    last_key: Option<(i64, u64)>,
+    disordered: bool,
 }
 impl Sorter {
     fn flush(&mut self, tmp: &mut Scratch) -> Result<()> {
@@ -120,7 +138,9 @@ impl Sorter {
             return Err(Error::Limit("sorted runs"));
         }
         let (p, mut w) = tmp.writer()?;
-        self.records.sort_unstable_by_key(|r| r.key);
+        if self.disordered {
+            self.records.sort_unstable_by_key(|r| r.key);
+        }
         for r in self.records.drain(..) {
             r.write(&mut w)?;
         }
@@ -132,16 +152,25 @@ impl Sorter {
         if self.records.len() == RUN {
             self.flush(tmp)?;
         }
+        self.disordered |= self.last_key.is_some_and(|prev| prev > r.key);
+        self.last_key = Some(r.key);
         self.records.push(r);
         Ok(())
     }
     pub fn finish(mut self, tmp: &mut Scratch, c: &Cancel) -> Result<Sorted> {
         if self.paths.is_empty() {
-            self.records.sort_unstable_by_key(|r| r.key);
+            if self.disordered {
+                self.records.sort_unstable_by_key(|r| r.key);
+            }
             return Ok(Sorted::Memory(self.records));
         }
         if !self.records.is_empty() {
             self.flush(tmp)?;
+        }
+        // This invariant includes run boundaries. Consumers can replay ordered
+        // runs sequentially without reading/writing N extra merge passes.
+        if !self.disordered {
+            return Ok(Sorted::OrderedRuns(self.paths));
         }
         while self.paths.len() > 1 {
             let mut next = Vec::new();

@@ -6,6 +6,8 @@ import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
 import { resolveHwDecodeArgs } from '../media-acceleration.ts';
 import { ffmpegThreadArgs, spawnMediaProcess } from '../media-process.ts';
 import { runPreviewProcess } from '../preview-proxy.ts';
+import { requestCore } from '../media-core/client.ts';
+import { withCoreFallback } from '../media-core/fallback.ts';
 
 export const PEAKS_PER_SECOND = 100;
 const MAX_PEAK_BINS = 120_000; // Keep 10 ms resolution up to 20 minutes, then reduce peak density.
@@ -110,6 +112,26 @@ export function computePeaks(
     peaks: [], samplesPerBin,
     binMax: 0, inBin: 0, carry: null,
   };
+  // v1 accepts a single PCM frame. For longer/unknown durations retain the
+  // streaming reducer; never spool hours of decoded audio to heap or disk.
+  const ceiling = 8 << 20;
+  let chunks: Buffer[] | null = seconds > 0 && seconds * PCM_RATE * 2 <= ceiling ? [] : null;
+  let buffered = 0;
+  const finish = async () => {
+    const pcm = chunks && Buffer.concat(chunks);
+    const js = async () => {
+      if (pcm) appendPcmPeaks(pcm, state);
+      if (state.inBin > 0) state.peaks.push(Math.round(state.binMax * 1000) / 1000);
+      return state.peaks;
+    };
+    if (!pcm) return js();
+    return (await withCoreFallback(async () => {
+      const { header, payload } = await requestCore('pcmPeaks', { samplesPerBin }, { signal, payload: pcm });
+      const count = Math.ceil(pcm.length / (2 * samplesPerBin));
+      if (header.format !== 'u16le-milli' || header.count !== count || payload.length !== count * 2) throw Error('invalid PCM reply');
+      return Array.from({ length: count }, (_, i) => payload.readUInt16LE(i * 2) / 1000);
+    }, js, signal)).value;
+  };
   return new Promise((resolve, reject) => {
     const child = spawnMediaProcess(ffmpegBin(), [
       '-nostdin', '-hide_banner', '-loglevel', 'error',
@@ -122,7 +144,11 @@ export function computePeaks(
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, FFMPEG_TIMEOUT_MS);
     if (signal.aborted) abort();
     else signal.addEventListener('abort', abort, { once: true });
-    child.stdout?.on('data', (chunk: Buffer) => appendPcmPeaks(chunk, state));
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (chunks && (buffered += chunk.length) <= ceiling) { chunks.push(chunk); return; }
+      if (chunks) { for (const b of chunks) appendPcmPeaks(b, state); chunks = null; }
+      appendPcmPeaks(chunk, state);
+    });
     child.stderr?.on('data', (chunk: Buffer) => { stderr = (stderr + String(chunk)).slice(-2000); });
     child.on('error', (error) => {
       clearTimeout(timer);
@@ -136,8 +162,7 @@ export function computePeaks(
       else if (timedOut) reject(new Error('ffmpeg peaks timed out'));
       else if (code !== 0) reject(new Error(`ffmpeg peaks exit ${code}: ${stderr.slice(-300)}`));
       else {
-        if (state.inBin > 0) state.peaks.push(Math.round(state.binMax * 1000) / 1000);
-        resolve({ peaks: state.peaks, peaksPerSecond: PCM_RATE / samplesPerBin });
+        finish().then(peaks => resolve({ peaks, peaksPerSecond: PCM_RATE / samplesPerBin }), reject);
       }
     });
   });

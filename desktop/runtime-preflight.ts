@@ -41,6 +41,13 @@ export interface PackagedAssetInput {
   readonly ffmpegPath: string;
 }
 
+/** Optional capability, not a boot dependency. Node-only preflight callers
+ * check startup-critical assets; Electron also reports its selected native target. */
+export function mediaCoreAsset(resourcesPath: string, platform: NodeJS.Platform, arch: string): RuntimeAssetCheck {
+  return { label: '原生媒体处理 / native media processing', required: false, mustBeFile: true,
+    path: join(resourcesPath, 'occ-media-core', `${platform}-${arch}`, platform === 'win32' ? 'occ-media-core.exe' : 'occ-media-core') };
+}
+
 export function packagedRuntimeAssetChecks(input: PackagedAssetInput): RuntimeAssetCheck[] {
   const checks: RuntimeAssetCheck[] = [
     { label: '编辑器界面 / editor UI', path: join(input.resourcesPath, 'dist', 'index.html'), required: true },
@@ -55,6 +62,7 @@ export function packagedRuntimeAssetChecks(input: PackagedAssetInput): RuntimeAs
       required: false,
     },
   ];
+  if (process.versions.electron) checks.push(mediaCoreAsset(input.resourcesPath, input.platform, process.arch));
   // Only Windows swaps the compositor's ffmpeg for the static build at first
   // launch, so only there does a quarantined ffmpeg.exe block startup.
   if (input.platform === 'win32') {

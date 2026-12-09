@@ -12,6 +12,8 @@ import {
 import { isVideoPageHost, isYtDlpCookieMode, type YtDlpCookieMode } from '../../shared/yt-dlp.ts';
 import { assertPublicHttpUrl, UnsafePublicUrlError } from '../safe-public-fetch.ts';
 import { scrubInternalPaths } from '../error-scrub.ts';
+import { CoreError } from '../media-core/client.ts';
+import { scoreTracks } from '../media-core/highlights.ts';
 import { UploadTooLargeError } from '../r2.ts';
 import { autoCookieAuth, resolveCookieAuth } from './yt-dlp-cookies.ts';
 import { resolveNodeRuntime, resolveYtDlpExecutable, runYtDlp } from './yt-dlp-binary.ts';
@@ -90,7 +92,7 @@ function titleFromInfo(info: Json): string {
 
 export async function readHighlightSources(
   directory: string,
-  options: { readonly allowMissingInfo?: boolean } = {},
+  options: { readonly allowMissingInfo?: boolean; readonly scoreFiles?: boolean; readonly signal?: AbortSignal } = {},
 ): Promise<ParsedHighlightSources> {
   const files = await readdir(directory).catch(() => [] as string[]);
   const infoName = files.find((name) => name.endsWith('.info.json'));
@@ -111,7 +113,16 @@ export async function readHighlightSources(
         : 'yt-dlp produced no metadata for this video',
     );
   }
-  const captions = await Promise.all(
+  // Legacy small-source callers use the raw captions. An oversized source
+  // must take the scoring path even when the caller didn't request it.
+  const large = !options.scoreFiles && (await Promise.all([
+    ...(chatName ? [[chatName, MAX_CHAT_BYTES] as const] : []),
+    ...captionNames.map(name => [name, MAX_CAPTION_BYTES] as const),
+  ].map(async ([name, cap]) => ((await stat(join(directory, name)).catch(() => null))?.size ?? 0) > cap))).some(Boolean);
+  const scored = (options.scoreFiles || large) && (chatName || captionNames.length)
+    ? (await scoreTracks(chatName && join(directory, chatName), captionNames.map(n => join(directory, n)), options.signal)).value
+    : undefined;
+  const captions = scored ? [] : await Promise.all(
     captionNames.map((name) => readTextIfSmall(join(directory, name), MAX_CAPTION_BYTES)),
   );
   const fallbackName = (chatName ?? captionNames[0] ?? '')
@@ -121,19 +132,22 @@ export async function readHighlightSources(
     title: info ? titleFromInfo(info) : (fallbackName || 'Untitled video'),
     durationSeconds: info ? (finiteNumber(info.duration) ?? 0) : 0,
     heatmap: info && Array.isArray(info.heatmap) ? info.heatmap : [],
-    liveChat: chatName ? await readTextIfSmall(join(directory, chatName), MAX_CHAT_BYTES) : '',
+    scored,
+    liveChat: chatName && !scored ? await readTextIfSmall(join(directory, chatName), MAX_CHAT_BYTES) : '',
     captions: captions.filter(Boolean),
   };
 }
 
 function hasAnyHighlightSignal(sources: ParsedHighlightSources): boolean {
-  return sources.heatmap.length > 0 || sources.liveChat.length > 0 || sources.captions.length > 0;
+  return !!sources.scored?.bytesRead || sources.heatmap.length > 0 || sources.liveChat.length > 0 || sources.captions.length > 0;
 }
 
 async function runScan(
   url: string,
   cookies: YtDlpCookieAuth | null,
   timeoutMs: number,
+  signal?: AbortSignal,
+  download = runYtDlp,
 ): Promise<ParsedHighlightSources> {
   const directory = await mkdtemp(join(tmpdir(), 'occ-yt-highlights-'));
   try {
@@ -145,15 +159,16 @@ async function runScan(
     const jsRuntime = resolveNodeRuntime();
     let result;
     try {
-      result = await runYtDlp(executable, buildHighlightScanArgs({
+      result = await download(executable, buildHighlightScanArgs({
         url,
         directory,
         cookies,
         proxyUrl: outboundProxyUrl(),
         jsRuntime,
         remoteComponents: jsRuntime ? 'ejs:github' : null,
-      }), { timeoutMs });
+      }), { timeoutMs, signal });
     } catch (error) {
+      signal?.throwIfAborted();
       const message = error instanceof Error ? error.message : String(error);
       throw new YtDlpHighlightError(
         /timed out/i.test(message)
@@ -165,7 +180,11 @@ async function runScan(
     // yt-dlp can exit non-zero when one optional subtitle track hits HTTP 429
     // after live_chat / primary captions already succeeded on disk. Keep any
     // extracted lightweight signals before failing on stderr.
-    const partial = await readHighlightSources(directory, { allowMissingInfo: true }).catch(() => null);
+    const partial = await readHighlightSources(directory, { allowMissingInfo: true, scoreFiles: true, signal }).catch(error => {
+      signal?.throwIfAborted();
+      if (!(error instanceof YtDlpHighlightError)) throw error;
+      return null;
+    });
     if (partial && hasAnyHighlightSignal(partial)) {
       return partial;
     }
@@ -173,7 +192,7 @@ async function runScan(
       const failure = ytDlpFailure(result.stderr, result.stdout);
       throw new YtDlpHighlightError(failure.message, { code: failure.code });
     }
-    return await readHighlightSources(directory);
+    return await readHighlightSources(directory, { scoreFiles: true, signal });
   } finally {
     await rm(directory, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -183,20 +202,30 @@ export interface ScanVideoHighlightsInput extends HighlightSummaryOptions {
   readonly url: string;
   readonly cookieMode: YtDlpCookieMode;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }
 
-export async function scanVideoHighlights(input: ScanVideoHighlightsInput): Promise<VideoHighlightsResponse> {
+export async function scanVideoHighlights(input: ScanVideoHighlightsInput, download = runYtDlp): Promise<VideoHighlightsResponse> {
+  try { return await scanDownloaded(input, download); } catch (error) {
+    if (error instanceof CoreError && error.code === 'limit_reached') {
+      return { ok: false, code: error.code, error: error.message };
+    }
+    throw error;
+  }
+}
+
+async function scanDownloaded(input: ScanVideoHighlightsInput, download: typeof runYtDlp): Promise<VideoHighlightsResponse> {
   const timeoutMs = input.timeoutMs ?? SCAN_TIMEOUT_MS;
   let sources: ParsedHighlightSources;
   if (input.cookieMode === 'auto') {
     try {
-      sources = await runScan(input.url, null, timeoutMs);
+      sources = await runScan(input.url, null, timeoutMs, input.signal, download);
     } catch (error) {
       if (!(error instanceof YtDlpHighlightError) || !isCookieRetryable(error.code)) throw error;
       const fallback = await autoCookieAuth();
       if (!fallback) throw new YtDlpHighlightError(AUTO_AUTH_MISSING_MESSAGE, { code: 'auth_setup_required' });
       try {
-        sources = await runScan(input.url, fallback, timeoutMs);
+        sources = await runScan(input.url, fallback, timeoutMs, input.signal, download);
       } catch (retryError) {
         if (retryError instanceof YtDlpHighlightError && retryError.code === 'cookie_auth_required') {
           throw retryError;
@@ -218,7 +247,7 @@ export async function scanVideoHighlights(input: ScanVideoHighlightsInput): Prom
       }
       cookies = resolved;
     }
-    sources = await runScan(input.url, cookies, timeoutMs);
+    sources = await runScan(input.url, cookies, timeoutMs, input.signal, download);
   }
   return summarizeHighlights(sources, input);
 }
@@ -279,17 +308,22 @@ export async function handleYtDlpHighlights(
       }
       throw error;
     }
-    const result = await scanVideoHighlights({
-      url: publicUrl.href,
-      cookieMode,
-      padBeforeSeconds: clampHighlightPad(body.padBeforeSeconds, HIGHLIGHT_DEFAULT_PAD_BEFORE_SECONDS),
-      padAfterSeconds: clampHighlightPad(body.padAfterSeconds, HIGHLIGHT_DEFAULT_PAD_AFTER_SECONDS),
-      maxResults: clampHighlightMaxResults(body.maxResults, HIGHLIGHT_DEFAULT_MAX_RESULTS),
-    });
-    sendJson(res, 200, result);
+    const controller = new AbortController();
+    const closed = () => controller.abort();
+    res.once('close', closed);
+    try {
+      const result = await scanVideoHighlights({
+        url: publicUrl.href, cookieMode, signal: controller.signal,
+        padBeforeSeconds: clampHighlightPad(body.padBeforeSeconds, HIGHLIGHT_DEFAULT_PAD_BEFORE_SECONDS),
+        padAfterSeconds: clampHighlightPad(body.padAfterSeconds, HIGHLIGHT_DEFAULT_PAD_AFTER_SECONDS),
+        maxResults: clampHighlightMaxResults(body.maxResults, HIGHLIGHT_DEFAULT_MAX_RESULTS),
+      });
+      sendJson(res, 200, result);
+    } finally { res.removeListener('close', closed); }
   } catch (error) {
+    if (res.destroyed) return;
     const message = scrubInternalPaths(error instanceof Error ? error.message : String(error));
-    const code = error instanceof YtDlpHighlightError ? error.code : undefined;
+    const code = error instanceof YtDlpHighlightError || error instanceof CoreError ? error.code : undefined;
     if (!res.headersSent) {
       if (error instanceof UploadTooLargeError) sendError(res, 413, message);
       else sendJson(res, 200, { ok: false, error: message, ...(code ? { code } : {}) });

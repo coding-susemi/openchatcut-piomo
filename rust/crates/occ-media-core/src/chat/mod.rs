@@ -1,5 +1,10 @@
+#[cfg(test)]
+mod fast_test;
 mod parse;
+#[cfg(test)]
+mod profile_test;
 mod runs;
+mod view;
 mod windows;
 
 use crate::json::Json;
@@ -99,13 +104,14 @@ pub fn score(h: &Json, c: &Cancel) -> Result<Reply> {
     let mut tmp = Scratch::new()?;
     let mut moments = Vec::new();
     if let Some(p) = h.get("chatPath") {
+        let mut tape = view::Tape::default();
         let mut sort = Sorter::default();
         scan(
             p.string().ok_or(Error::Invalid("chatPath"))?,
             &mut budget,
             c,
             |s, b| {
-                if let Some(r) = parse::chat(s, b.ordinal)? {
+                if let Some(r) = parse::chat(s, b.ordinal, &mut tape)? {
                     let end = r.key.0;
                     b.add(r, end, &mut sort, &mut tmp)?;
                 }

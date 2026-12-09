@@ -1,5 +1,6 @@
 import { ffprobeBin } from '../media-binaries.ts';
 import { runPreviewProcess } from '../preview-proxy.ts';
+import { requestCore } from '../media-core/client.ts';
 
 export interface VodSource {
   duration: number; width: number; height: number; fps: number; origin: number; alpha: boolean;
@@ -56,6 +57,8 @@ export function playlistWindows(duration: number) {
   }
 }
 export class GopIndex {
+  private native?: Buffer;
+  private attempted = false;
   private keys = new Set<number>();
   private seeded = false;
   readonly file: string;
@@ -64,6 +67,29 @@ export class GopIndex {
   async window(time: number, signal: AbortSignal) {
     const { duration, origin, fps } = this.source;
     const { start, end } = viewportWindow(time, duration);
+    if (!this.attempted && /\.(?:mp4|mov|m4v)$/i.test(this.file)) {
+      try {
+        const { header, payload } = await requestCore('gopIndex', { path: this.file }, { signal });
+        if (header.format === 'tick64le-sample32le' && header.ticksPerSecond === '254016000000'
+          && payload.length && header.count === payload.length / 12) this.native = payload;
+      } catch { signal.throwIfAborted(); } // Unsupported tables: use bounded ffprobe intervals.
+      this.attempted = true;
+    }
+    if (this.native) {
+      const rows = this.native;
+      const ptsAt = (i: number) => Number(rows.readBigInt64LE(i * 12)) / 254016000000 - origin;
+      let lo = 0, hi = rows.length / 12;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (ptsAt(mid) < start - 0.000001) lo = mid + 1; else hi = mid;
+      }
+      const pts = [];
+      for (let i = lo; i < rows.length / 12 && ptsAt(i) < end - 0.000001; ++i) pts.push(ptsAt(i));
+      for (let i = Math.min(lo, rows.length / 12 - 1); pts.length && i >= 0; --i) {
+        if (ptsAt(i) <= start + 0.000001 && rows.readUInt32LE(i * 12 + 8) >= 0x80000000
+          && pts[0] - start <= Math.max(1, 2/fps)) return { start, end, key: ptsAt(i), pts };
+      }
+    }
     if (!this.seeded) {
       for (const t of new Set([0, duration/2, Math.max(0,duration-1)])) {
         const sample = await packets(this.file,t,Math.min(t+1,duration),origin,signal);

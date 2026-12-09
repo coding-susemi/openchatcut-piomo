@@ -91,11 +91,29 @@ async function ensureCompositor(pkg: string): Promise<void> {
   console.log(`[prepare] compositor installed: ${pkg}@${rendererVer}`);
 }
 
+export async function stageMediaCore(root: string, key: string): Promise<void> {
+  if (!Object.hasOwn(TARGETS, key)) throw new Error('unknown media-core target');
+  const triples: Record<string, string> = { 'win32-x64': 'x86_64-pc-windows-msvc', 'darwin-arm64': 'aarch64-apple-darwin',
+    'darwin-x64': 'x86_64-apple-darwin', 'linux-x64': 'x86_64-unknown-linux-gnu' };
+  const name = key.startsWith('win32-') ? 'occ-media-core.exe' : 'occ-media-core';
+  const stage = join(root, 'desktop-dist', 'occ-media-core', key);
+  await rm(stage, { recursive: true, force: true });
+  await mkdir(stage, { recursive: true });
+  const targetDir = join(root, 'rust', 'target');
+  const candidates = [join(targetDir, triples[key]!, 'release', name)];
+  if (key === `${process.platform}-${process.arch}`) candidates.push(join(targetDir, 'release', name));
+  const core = candidates.find(existsSync);
+  if (core) {
+    await cp(core, join(stage, name));
+    if (!key.startsWith('win32-')) await chmod(join(stage, name), 0o755);
+  } else console.warn(`[prepare] no media-core for ${key}; packaged server will use JS`);
+}
+
 async function main(): Promise<void> {
   const key = process.argv[2] ?? `${process.platform}-${process.arch}`;
   const t = TARGETS[key];
   if (!t) throw new Error(`unknown target "${key}" — use one of: ${Object.keys(TARGETS).join(' / ')}`);
-
+  await stageMediaCore(ROOT, key);
   const chromeDir = await ensureChrome(t);
   await rm(STAGING, { recursive: true, force: true });
   await mkdir(STAGING, { recursive: true });
@@ -104,7 +122,7 @@ async function main(): Promise<void> {
   console.log(`[prepare] ${key} ready — chrome staged at desktop-dist/chrome-headless-shell/${t.cft}`);
 }
 
-main().catch((err) => {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((err) => {
   console.error('[prepare] failed:', err instanceof Error ? err.message : err);
   process.exit(1);
 });
