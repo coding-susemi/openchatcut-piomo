@@ -1,6 +1,7 @@
 import type { TimelineItem, TimelineLinkGroup, TimelineLinkMode, TimelineState, TrackId } from './types.js';
 import { reconcileTimelineCaptionReferences } from '../captions/reconcileSources.js';
-import { sourceFramesToTimelineFrames, timelineFramesToSourceFrames } from './sourceLimit.js';
+import { framePositionToTick, frameRateFromFps, legacyNumberRatio, floorDiv, parseTickString } from './ticks.js';
+import { itemTickWindow, timingPatch } from './reducerTickTiming.js';
 import { clampMoveDeltaToTrackGaps } from './trackCollision';
 
 const unique = (ids: readonly string[]): string[] => [...new Set(ids)];
@@ -100,16 +101,30 @@ export function moveItemWithGroups(
   id: string,
   nextStartFrame: number,
   destinationTrack?: TrackId,
+  startTick?: string,
 ): TimelineState {
   const target = state.items.find((item) => item.id === id);
   if (!target) return state;
   const ids = new Set(moveLockedItemIds(state, [id]));
   if (locked(state, ids, destinationTrack)) return state;
   const requestedDelta = nextStartFrame - target.startFrame;
-  if (requestedDelta === 0 && (!destinationTrack || destinationTrack === target.track)) return state;
+  const rate = frameRateFromFps(state.fps), origin = itemTickWindow(target, rate).start;
+  const tickDelta = startTick === undefined
+    ? framePositionToTick(requestedDelta, rate) : parseTickString(startTick) - origin;
+  if (tickDelta === 0n && (!destinationTrack || destinationTrack === target.track)) return state;
   const moving = state.items
     .filter((item) => ids.has(item.id))
     .map((item) => item.id === id && destinationTrack ? { ...item, track: destinationTrack } : item);
+  if (startTick !== undefined || !Number.isInteger(requestedDelta)) {
+    const replacements = new Map<string, TimelineItem>();
+    for (const item of moving) {
+      const w = itemTickWindow(item, rate);
+      if (w.start + tickDelta < 0n) return state;
+      replacements.set(item.id, { ...item, ...timingPatch(w.start + tickDelta, w.duration, w.source, rate) });
+    }
+    // The reducer's exact overlap guard rejects the complete linked edit atomically.
+    return { ...state, items: state.items.map(item => replacements.get(item.id) ?? item) };
+  }
   const delta = clampMoveDeltaToTrackGaps(state, moving, ids, requestedDelta);
   if (delta === null) return state;
   // Fully clamped away with no track change = no-op: return the original state
@@ -143,34 +158,32 @@ export function retimeItemWithGroups(
     return { ...state, items: state.items.map((item) => item.id === id ? { ...item, ...targetPatch } : item) };
   }
 
-  const startDelta = targetPatch.startFrame - target.startFrame;
-  const oldEnd = target.startFrame + target.durationInFrames;
-  const endDelta = targetPatch.startFrame + targetPatch.durationInFrames - oldEnd;
-  const sourceDelta = (targetPatch.srcInFrame ?? 0) - (target.srcInFrame ?? 0);
-  const sourceTimelineDelta = sourceFramesToTimelineFrames(target, sourceDelta);
+  const rate = frameRateFromFps(state.fps);
+  const old = itemTickWindow(target, rate);
+  const next = itemTickWindow({ ...target, ...targetPatch }, rate);
+  const fromRate = legacyNumberRatio(target.playbackRate ?? 1);
   const replacements = new Map<string, TimelineItem>([[id, { ...target, ...targetPatch }]]);
 
   for (const item of state.items) {
     if (!ids.has(item.id) || item.id === id) continue;
-    const nextStart = item.startFrame + startDelta;
-    const nextDuration = item.durationInFrames + endDelta - startDelta;
-    const nextSrcIn = (item.srcInFrame ?? 0) + timelineFramesToSourceFrames(item, sourceTimelineDelta);
-    if (nextStart < 0 || nextDuration < 1 || nextSrcIn < 0) return null;
-    replacements.set(item.id, {
-      ...item,
-      startFrame: nextStart,
-      durationInFrames: nextDuration,
-      srcInFrame: nextSrcIn,
-    });
+    const w = itemTickWindow(item, rate);
+    const toRate = legacyNumberRatio(item.playbackRate ?? 1);
+    const d = fromRate.num * toRate.den;
+    const n = (next.source - old.source) * fromRate.den * toRate.num;
+    const source = w.source + floorDiv(2n * n + d, 2n * d);
+    const start = w.start + next.start - old.start;
+    const duration = w.duration + next.duration - old.duration;
+    if (start < 0n || duration <= 0n || source < 0n) return null;
+    replacements.set(item.id, { ...item, ...timingPatch(start, duration, source, rate) });
   }
   return { ...state, items: state.items.map((item) => replacements.get(item.id) ?? item) };
 }
 
 /** Expand ripple shifts across sync-lock groups; conflicting deltas reject the edit. */
-export function expandSyncLockShifts(
+export function expandSyncLockShifts<T extends bigint | number>(
   state: Pick<TimelineState, 'linkGroups'>,
-  initial: ReadonlyMap<string, number>,
-): Map<string, number> | null {
+  initial: ReadonlyMap<string, T>,
+): Map<string, T> | null {
   const shifts = new Map(initial);
   let changed = true;
   while (changed) {
@@ -196,21 +209,27 @@ export function expandSyncLockShifts(
 
 export function applyRippleShifts(
   state: TimelineState,
-  initial: ReadonlyMap<string, number>,
+  initial: ReadonlyMap<string, number | bigint>,
   protectedIds: ReadonlySet<string> = new Set<string>(),
 ): TimelineState | null {
   const shifts = expandSyncLockShifts(state, initial);
   if (!shifts) return null;
+  const rate = frameRateFromFps(state.fps);
   for (const item of state.items) {
     const delta = shifts.get(item.id);
     if (delta === undefined || protectedIds.has(item.id)) continue;
-    if (state.tracks?.[item.track]?.locked || item.startFrame + delta < 0) return null;
+    if (state.tracks?.[item.track]?.locked || (typeof delta === 'bigint'
+      ? itemTickWindow(item, rate).start + delta < 0n : item.startFrame + delta < 0)) return null;
   }
   if ([...protectedIds].some((id) => shifts.has(id))) return null;
   return {
     ...state,
     items: state.items.map((item) => {
       const delta = shifts.get(item.id);
+      if (typeof delta === 'bigint') {
+        const w = itemTickWindow(item, rate);
+        return { ...item, ...timingPatch(w.start + delta, w.duration, w.source, rate) };
+      }
       return delta === undefined ? item : { ...item, startFrame: item.startFrame + delta };
     }),
   };
@@ -228,12 +247,12 @@ export function removeItemsWithGroups(
 
   let next: TimelineState = { ...state, items: state.items.filter((item) => !removeIds.has(item.id)) };
   if (ripple) {
-    const baseShifts = new Map<string, number>();
+    const baseShifts = new Map<string, bigint>(), rate = frameRateFromFps(state.fps);
     for (const gone of removed) {
-      const end = gone.startFrame + gone.durationInFrames;
+      const w = itemTickWindow(gone, rate);
       for (const item of state.items) {
-        if (removeIds.has(item.id) || item.track !== gone.track || item.startFrame < end) continue;
-        baseShifts.set(item.id, (baseShifts.get(item.id) ?? 0) - gone.durationInFrames);
+        if (removeIds.has(item.id) || item.track !== gone.track || itemTickWindow(item, rate).start < w.end) continue;
+        baseShifts.set(item.id, (baseShifts.get(item.id) ?? 0n) - w.duration);
       }
     }
     const shifted = applyRippleShifts(next, baseShifts);

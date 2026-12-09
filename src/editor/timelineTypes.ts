@@ -7,6 +7,8 @@ import type { MediaAsset, MediaAssetKind } from './mediaTypes.js';
 import type { MulticamGroup, TimelineLinkGroup } from './multicamTypes.js';
 import { TRACK_ORDER, type TrackFlags, type TrackId, type TrackKind } from './trackTypes.js';
 import type { TransitionItem } from './transitionTypes.js';
+import { frameRateFromFps, quantizeTickRange } from './ticks.js';
+import { itemTickWindow } from './reducerTickTiming.js';
 
 /** text watermark overlay (updateWatermark — in-app behavior, no precise signature,
  * shape (custom shape). A generic brand overlay burned into preview + export;
@@ -174,7 +176,9 @@ export function captionOverlayVisible(s: TimelineState): boolean {
 
 /** total timeline length = last item's end (min 1s). */
 export function timelineDuration(s: TimelineState): number {
-  const end = s.items.reduce((m, it) => Math.max(m, it.startFrame + it.durationInFrames), 0);
+  const rate = frameRateFromFps(s.fps);
+  const end = s.items.reduce((m, it) => Math.max(m, it.durationTicks === undefined ? it.startFrame + it.durationInFrames
+    : Number(quantizeTickRange(itemTickWindow(it, rate), rate).end)), 0);
   return Math.max(end, Math.ceil(s.fps));
 }
 

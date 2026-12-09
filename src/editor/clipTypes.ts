@@ -1,5 +1,6 @@
 import type { TranscriptCarrier, TranscriptVariant } from '../transcript/types.js';
 import type { TrackId } from './trackTypes.js';
+import type { TickString } from './ticks.js';
 
 /** per-clip color/blur adjustments (CSS filter) — special effects (blur)/LUT(color) */
 export interface ClipFilters {
@@ -134,6 +135,12 @@ export interface ClipEffect {
 }
 
 export interface TimelineItem extends TranscriptCarrier {
+  /** Authoritative in persisted v8. Frame fields are compatibility views. */
+  startTick?: TickString;
+  durationTicks?: TickString;
+  srcInTick?: TickString;
+  sourceSampleRateHz?: number;
+  speedSpanTicks?: TickString;
   id: string;
   track: TrackId;
   startFrame: number;

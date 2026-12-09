@@ -1,4 +1,8 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { cancelRender, continueRender, delayRender, useBufferState } from 'remotion';
+import { chunkSample, tickAudioOutput, tickPcmSource, type TickAudioOutput } from './tickAudioOutput';
+import { framePositionToTick, frameRateFromFps, toTickString } from './ticks';
+import { itemTickWindow, timingPatch } from './reducerTickTiming';
 import {
   Audio as BrowserAudio,
   Video as BrowserVideo,
@@ -9,16 +13,17 @@ import { AbsoluteFill, Audio as ServerAudio, Img, OffthreadVideo, Sequence, useC
 import { ClipFx } from '../gl/ClipFx';
 import { firstGlEffect } from '../gl/clipEffects';
 import { selectEffectPreviewAdapter, type SelectedPreviewStatusListener } from '../gl/previewAdapter';
-import { itemEditOpts, itemWindow, keptSegments } from '../transcript/edit';
+import { itemEditOpts, keptTickSegments } from '../transcript/edit';
 import { hasOperationalTranscript } from '../transcript/types';
 import { voiceIsolationMix } from '../audio/voiceMix';
-import { audibleTranscriptSegments } from './audioTranscriptGuard';
+
 import { backgroundFillAppearanceFor, backgroundFillFilter } from './backgroundFill';
 import { appearanceAt } from './clipFade';
 import { zoomAt } from './zoom';
 import { clipFadeFactor, clipOpacityAt } from './clipFade';
 import { volumeAtFrame } from './keyframes';
 import { sourceFrameAt } from './sourceLimit';
+import { sharedVisualDecoder } from './transitionAudio';
 import { offthreadTrimBefore, offthreadVideoTransparent, useRuntimeVideoDecoder } from './serverVideoDecoder';
 import type { AspectFit, TimelineItem, TransitionItem } from './types';
 import { isAudioTransition } from './types';
@@ -64,6 +69,50 @@ function MixedRuntimeAudio({ item, browserRenderer, volume, ...props }: Omit<Bro
       {mix.wet > 0 && <RuntimeAudio browserRenderer={browserRenderer} {...props} src={item.denoisedSrc} volume={scaledVolume(mix.wet)} />}
     </>
   );
+}
+
+function PcmChunk({ src, plan, from, to, browserRenderer, volume }: {
+  src: string; plan: TickAudioOutput; from: number; to: number; browserRenderer: boolean; volume: BrowserAudioProps['volume'];
+}) {
+  const [wav, setWav] = useState<string | null>(null);
+  const { delayPlayback } = useBufferState();
+  useEffect(() => {
+    const abort = new AbortController(), handle = delayRender('Decode tick-aligned audio');
+    const playback = delayPlayback();
+    let released = false;
+    const release = () => { if (!released) { released = true; continueRender(handle); playback.unblock(); } };
+    void tickPcmSource(src, plan, from, to, abort.signal).then(result => {
+      if (!abort.signal.aborted) setWav(result);
+    }).catch(error => { if (!abort.signal.aborted) cancelRender(error); }).finally(release);
+    return () => { abort.abort(); release(); };
+  }, [src, plan, from, to, delayPlayback]);
+  return wav && <RuntimeAudio src={wav} browserRenderer={browserRenderer} volume={volume} />;
+}
+
+function ChunkWindow({ item, plan, browserRenderer, volume, fps }: {
+  item: TimelineItem; plan: TickAudioOutput; browserRenderer: boolean; volume: (n: number) => number; fps: number;
+}) {
+  const frame = useCurrentFrame(), size = Math.max(1, Math.ceil(fps * 2));
+  const base = Math.max(0, Math.floor(frame / size)) * size;
+  const end = Math.min(plan.frames, base + size);
+  if (end <= base) return null;
+  const mix = item.denoisedSrc ? voiceIsolationMix(item.denoiseStrength) : { dry: 1, wet: 0 };
+  return <Sequence from={base} durationInFrames={end - base}>{[[item.src!, mix.dry], [item.denoisedSrc, mix.wet]].map(([src, gain], i) =>
+    typeof src === 'string' && typeof gain === 'number' && gain > 0 && <PcmChunk key={i + ':' + base + ':' + src}
+      src={src} plan={plan} from={chunkSample(plan.from + base, fps)} to={chunkSample(plan.from + end, fps)}
+      browserRenderer={browserRenderer} volume={n => volume(base + n) * gain} />)}</Sequence>;
+}
+
+function ScheduledAudio({ item, fps, premountFor, browserRenderer, volume }: {
+  item: TimelineItem; fps: number; premountFor: number; browserRenderer: boolean; volume: (n: number) => number;
+}) {
+  const { startTick, durationTicks, srcInTick, sourceSampleRateHz, playbackRate, startFrame, durationInFrames, srcInFrame } = item;
+  const plan = useMemo(() => tickAudioOutput({ startTick, durationTicks, srcInTick, sourceSampleRateHz, playbackRate,
+    startFrame, durationInFrames, srcInFrame }, fps), [startTick, durationTicks, srcInTick, sourceSampleRateHz, playbackRate, startFrame, durationInFrames, srcInFrame, fps]);
+  return <Sequence from={plan.from} durationInFrames={plan.frames} premountFor={premountFor} name={item.name}>
+    {plan.native ? <MixedRuntimeAudio item={item} browserRenderer={browserRenderer} trimBefore={srcInFrame ?? 0} playbackRate={playbackRate ?? 1} volume={volume} />
+      : <ChunkWindow item={item} plan={plan} fps={fps} browserRenderer={browserRenderer} volume={volume} />}
+  </Sequence>;
 }
 
 export function VisualClipSurface({ item, fit, canvasW, canvasH, borderRadius, children }: {
@@ -132,33 +181,26 @@ export function AudioClip({ item, fps, muted, gainAt, transitions, premountFor, 
   if (!item.src) return null;
   // Hallucinated ASR words on non-speech audio must not silence the clip
   // (see audibleTranscriptSegments); null means play the clip plainly.
-  const segments = hasOperationalTranscript(item)
-    ? audibleTranscriptSegments(keptSegments(item.transcript, new Set(item.deletedWordIdx ?? []), fps, item.startFrame, {
-      ...itemEditOpts(item),
-      window: itemWindow(item),
-    }), {
-      durationInFrames: item.durationInFrames,
-      deletedWordCount: item.deletedWordIdx?.length ?? 0,
-      sourceDurationInFrames,
-    })
-    : null;
-  if (segments) {
-    return <>{segments.map((segment, index) => (
-      <Sequence key={`${item.id}_${index}`} from={segment.fromFrame} durationInFrames={segment.durFrames} premountFor={premountFor} name={item.name}>
-        <MixedRuntimeAudio item={item} browserRenderer={browserRenderer} trimBefore={segment.srcStartFrame} trimAfter={segment.srcEndFrame}
-          volume={(frame) => volumeAt(segment.fromFrame - item.startFrame + frame) * gainAt(segment.fromFrame + frame)
-            * clipFadeFactor(segment.fromFrame - item.startFrame + frame, item.durationInFrames, item.fadeInFrames, item.fadeOutFrames)
-            * audioCrossfadeMultiplier(item, segment.fromFrame - item.startFrame + frame, transitions)} />
-      </Sequence>
-    ))}</>;
+  if (item.kind === 'audio' && hasOperationalTranscript(item)) {
+    const rate = frameRateFromFps(fps), w = itemTickWindow(item, rate);
+    const deleted = new Set(item.deletedWordIdx ?? []);
+    const segments = keptTickSegments(item.transcript, deleted, fps, itemEditOpts(item), w.start, w.source, w.source + w.duration)
+      .filter(seg => sourceDurationInFrames === undefined || seg.source < framePositionToTick(sourceDurationInFrames, rate));
+    if (segments.length && (deleted.size || segments.reduce((sum, seg) => sum + seg.duration, 0n) * 2n >= w.duration)) {
+      return <>{segments.map((seg, index) => {
+        const timed = { ...item, ...timingPatch(seg.start, seg.duration, seg.source, rate), playbackRate: 1 };
+        return <ScheduledAudio key={index} item={timed} fps={fps} browserRenderer={browserRenderer} premountFor={premountFor}
+          volume={n => { const local = timed.startFrame - item.startFrame + n;
+            return volumeAt(local) * gainAt(item.startFrame + local) * clipFadeFactor(local, item.durationInFrames, item.fadeInFrames, item.fadeOutFrames)
+              * audioCrossfadeMultiplier(item, local, transitions); }} />;
+      })}</>;
+    }
   }
   return (
-    <Sequence from={item.startFrame} durationInFrames={item.durationInFrames} premountFor={premountFor} name={item.name}>
-      <MixedRuntimeAudio item={item} browserRenderer={browserRenderer} trimBefore={item.srcInFrame ?? 0} playbackRate={item.playbackRate ?? 1}
+    <ScheduledAudio item={item} fps={fps} browserRenderer={browserRenderer} premountFor={premountFor}
         volume={(frame) => volumeAt(frame) * gainAt(item.startFrame + frame)
           * clipFadeFactor(frame, item.durationInFrames, item.fadeInFrames, item.fadeOutFrames)
           * audioCrossfadeMultiplier(item, frame, transitions)} />
-    </Sequence>
   );
 }
 
@@ -169,6 +211,7 @@ export function ContinuousVideoAudio({ items, muted, gainAt, premountFor, browse
   premountFor: number;
   browserRenderer: boolean;
 }) {
+  const { fps } = useVideoConfig();
   const first = items[0];
   const last = items.at(-1);
   if (!first || !last) return null;
@@ -183,17 +226,15 @@ export function ContinuousVideoAudio({ items, muted, gainAt, premountFor, browse
       * clipFadeFactor(localFrame, item.durationInFrames, item.fadeInFrames, item.fadeOutFrames);
   };
   return (
-    <Sequence from={first.startFrame} durationInFrames={duration} premountFor={premountFor} name={`${first.name}:audio`}>
-      <MixedRuntimeAudio item={first} browserRenderer={browserRenderer} trimBefore={first.srcInFrame ?? 0}
-        playbackRate={first.playbackRate ?? 1} volume={volume} />
-    </Sequence>
+    <ScheduledAudio item={{ ...first, durationInFrames: duration, durationTicks: toTickString(
+      itemTickWindow(last, frameRateFromFps(fps)).end - itemTickWindow(first, frameRateFromFps(fps)).start) }}
+      browserRenderer={browserRenderer} premountFor={premountFor} fps={fps} volume={volume} />
   );
 }
 
-export function SharedVideoVisualGroup({ group, fit, muted, canvasW, canvasH, premountFor, browserRenderer }: {
+export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountFor, browserRenderer }: {
   group: TimelineItem[];
   fit: AspectFit;
-  muted: boolean;
   canvasW: number;
   canvasH: number;
   premountFor: number;
@@ -223,8 +264,7 @@ export function SharedVideoVisualGroup({ group, fit, muted, canvasW, canvasH, pr
     objectFit: objectFitInsideVisualFrame(fit),
   };
   let visual = (
-    <RuntimeVideo browserRenderer={browserRenderer} src={first.src} trimBefore={first.srcInFrame ?? 0}
-      playbackRate={first.playbackRate ?? 1} volume={0} muted={muted} style={style} />
+    <RuntimeVideo browserRenderer={browserRenderer} {...sharedVisualDecoder(first)} style={style} />
   );
   if (item.zoom) {
     const zoom = zoomAt(item.zoom, localFrame, item.durationInFrames);
@@ -299,79 +339,24 @@ interface MediaFillProps {
   item: TimelineItem;
   frameOffset: number;
   fit: AspectFit;
-  muted: boolean;
-  groupedAudio: boolean;
   canvasW: number;
   canvasH: number;
   borderRadius: number;
-  gainAt: (frame: number) => number;
   browserRenderer: boolean;
   onPreviewStatus?: SelectedPreviewStatusListener;
 }
 
-type MediaVolume = (frame: number) => number;
-
-function EffectMediaFill({ props, trimBefore, volume }: {
-  props: MediaFillProps;
-  trimBefore: number;
-  volume: MediaVolume;
-}) {
-  const { item, fit, canvasW, canvasH, borderRadius, frameOffset, onPreviewStatus, groupedAudio, browserRenderer } = props;
-  const frame = visibleVisualFrameRect(
-    { width: canvasW, height: canvasH },
-    { width: item.width ?? canvasW, height: item.height ?? canvasH },
-    fit,
-  );
-  return (
-    <>
-      <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
-        <ClipFx item={item} fit={fit === 'contain' ? 'cover' : fit} width={Math.max(1, Math.round(frame.width))}
-          height={Math.max(1, Math.round(frame.height))} frameOffset={frameOffset} onPreviewStatus={onPreviewStatus} />
-      </VisualClipSurface>
-      {item.kind !== 'image' && !groupedAudio && <MixedRuntimeAudio item={item} browserRenderer={browserRenderer}
-        trimBefore={trimBefore} playbackRate={item.playbackRate ?? 1} volume={volume} />}
-    </>
-  );
-}
-
-function PlainMediaFill({ props, trimBefore, volume }: {
-  props: MediaFillProps;
-  trimBefore: number;
-  volume: MediaVolume;
-}) {
-  const { item, fit, canvasW, canvasH, borderRadius, groupedAudio, browserRenderer, muted } = props;
+/** Picture only. Audio has its own tick schedule even when pictures share a decoder. */
+export function MediaFill({ item, frameOffset, fit, canvasW, canvasH, borderRadius, browserRenderer, onPreviewStatus }: MediaFillProps) {
+  const adapter = selectEffectPreviewAdapter({ declared: !!firstGlEffect(item), texturable: item.kind === 'video' || item.kind === 'image' });
+  const rect = visibleVisualFrameRect({ width: canvasW, height: canvasH }, { width: item.width ?? canvasW, height: item.height ?? canvasH }, fit);
   const style: CSSProperties = { width: '100%', height: '100%', objectFit: objectFitInsideVisualFrame(fit) };
-  const still = item.kind === 'image' || item.kind === 'gif' || item.kind === 'svg';
-  return (
-    <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
-      {still
-        ? <Img src={item.src!} style={style} />
-        : item.denoisedSrc
-          ? <><RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={trimBefore}
-              playbackRate={item.playbackRate ?? 1} volume={0} muted style={style} />
-            {!groupedAudio && <MixedRuntimeAudio item={item} browserRenderer={browserRenderer} trimBefore={trimBefore}
-              playbackRate={item.playbackRate ?? 1} volume={volume} />}</>
-          : <RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={trimBefore}
-              playbackRate={item.playbackRate ?? 1} volume={groupedAudio ? 0 : volume}
-              muted={groupedAudio || muted} style={style} />}
-    </VisualClipSurface>
-  );
-}
-
-export function MediaFill(props: MediaFillProps) {
-  const { item, frameOffset, muted, groupedAudio, gainAt } = props;
-  const trimBefore = sourceFrameAt(item, frameOffset);
-  const volume = (frame: number) => {
-    const localFrame = frame + frameOffset;
-    if (localFrame < 0 || localFrame >= item.durationInFrames) return 0;
-    return (muted ? 0 : volumeAtFrame(item, localFrame)) * gainAt(item.startFrame + localFrame)
-      * clipFadeFactor(localFrame, item.durationInFrames, item.fadeInFrames, item.fadeOutFrames);
-  };
-  const adapter = selectEffectPreviewAdapter({
-    declared: !!firstGlEffect(item),
-    texturable: item.kind === 'video' || item.kind === 'image',
-  });
-  return adapter.adapter === 'gl-effect'
-    ? <EffectMediaFill props={props} trimBefore={trimBefore} volume={volume} />
-    : <PlainMediaFill props={{ ...props, groupedAudio }} trimBefore={trimBefore} volume={volume} />;
+  return <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
+    {adapter.adapter === 'gl-effect'
+      ? <ClipFx item={item} fit={fit === 'contain' ? 'cover' : fit} width={Math.max(1, Math.round(rect.width))}
+          height={Math.max(1, Math.round(rect.height))} frameOffset={frameOffset} onPreviewStatus={onPreviewStatus} />
+      : item.kind !== 'video' ? <Img src={item.src!} style={style} />
+      : <RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={sourceFrameAt(item, frameOffset)}
+          playbackRate={item.playbackRate ?? 1} muted volume={0} style={style} />}
+  </VisualClipSurface>;
 }

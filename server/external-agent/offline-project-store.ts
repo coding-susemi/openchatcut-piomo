@@ -250,13 +250,18 @@ async function attemptCommit(input: CommitAttemptInput): Promise<OfflineProjectC
       const now = Date.now();
       const nextRevision = revisionOf(input.normalizedDoc);
       const versions = automaticVersionEntries(currentMetadata.versions.value, before, now);
+      const backupKey = `backup-v3:${input.projectId}`;
+      const backup = isRecord(project.value) && project.value.version === 3
+        ? await store.readEntry(backupKey) : undefined;
       const changes = {
+        ...(backup && !backup.found ? { [backupKey]: JSON.stringify(project.value) } : {}),
         [versionsKey]: versions.entries,
         projects: updatedProjectIndex(currentMetadata.projects.value, input.projectId, now),
         [projectKey]: input.normalizedDoc,
         [ownershipKey]: renewedProjectEditOwnership(input.ownership, nextRevision, now),
       };
       const originals = {
+        ...(backup ? { [backupKey]: backup } : {}),
         [versionsKey]: currentMetadata.versions,
         projects: currentMetadata.projects,
         [projectKey]: project,

@@ -272,7 +272,21 @@ export async function kvGet<T>(key: string): Promise<T | undefined> {
 }
 
 async function setProjectDocument(key: string, value: unknown): Promise<void> {
+  const backupKey = `backup-v3:${key.slice('project:'.length)}`;
+  const v8 = typeof value === 'object' && value !== null && 'version' in value && value.version === 8;
+  const backup = async (current: unknown, remote: boolean) => {
+    if (!v8 || !current || typeof current !== 'object' || !('version' in current) || current.version !== 3) return;
+    if (remote) {
+      if (!(await requestEntry(backupKey)).found) {
+        await requestProjectStore({ operation: 'set', key: backupKey, value: JSON.stringify(current) });
+      }
+    } else if (await localGet(backupKey) === undefined) {
+      await localSet(backupKey, JSON.stringify(current));
+      if (!injectedBackend) await markPendingKey(backupKey);
+    }
+  };
   if (injectedBackend || !canSync()) {
+    if (v8) await backup(await localGet(key), false);
     await localSet(key, value);
     if (!injectedBackend) await markPendingKey(key);
     return;
@@ -282,6 +296,7 @@ async function setProjectDocument(key: string, value: unknown): Promise<void> {
     // Fall back to a local write marked as pending so a later successful
     // bootstrap merge carries it into the shared store — the same offline
     // semantics as kvGet's local read fallback. Never hard-fail the editor.
+    if (v8) await backup(await localGet(key), false);
     await localSet(key, value);
     await markPendingKey(key);
     return;
@@ -305,6 +320,7 @@ async function setProjectDocument(key: string, value: unknown): Promise<void> {
     : { operation: 'project-document-write', key, expectedRevision: null, value };
   let result: ProjectDocumentMutationResponse;
   try {
+    if (v8) await backup((await requestEntry(key)).value, true);
     result = await requestProjectDocumentMutation(request);
   } catch (error) {
     await disableRemote();
@@ -411,6 +427,7 @@ export async function kvPurgeProject(projectId: string): Promise<void> {
   if (!remoteCache) {
     if (requireSharedDelete) throw new Error('共享工程数据库暂时不可用，工程未删除');
     await purgeLocalProjectEntries(projectId);
+    await localDel(`backup-v3:${projectId}`);
     return;
   }
   try {
@@ -421,6 +438,7 @@ export async function kvPurgeProject(projectId: string): Promise<void> {
     await purgeLocalProjectEntries(projectId);
     return;
   }
+  await kvDel(`backup-v3:${projectId}`);
   await purgeLocalProjectEntries(projectId);
   forgetRemoteProjectEntries(projectId);
 }

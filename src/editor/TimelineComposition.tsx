@@ -23,7 +23,7 @@ import { GlTransitionVisibility } from './GlTransitionVisibility';
 import { updateReadyGlWindows } from './glTransitionVisibilityState';
 import { AudioClip, BackgroundFillLayer, ContinuousVideoAudio, MediaFill, SharedVideoVisualGroup, VisualClipSurface } from './TimelineMediaLayer';
 import { firstGlEffect } from '../gl/clipEffects';
-import { continuousVideoAudioGroups, shareableVisualItem } from './transitionAudio';
+import { continuousVideoAudioGroups, legacyVisualVideoGroups, shareableVisualItem } from './transitionAudio';
 import { ItemLayer, SolidLayer, TextLayer, WatermarkLayer } from './TimelineGraphicLayers';
 import { isServerVideoDecoder, ServerVideoDecoderContext } from './serverVideoDecoder';
 
@@ -132,7 +132,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
   // A 2s premount window multiplied the decoding cost of every 2K/4K clip; 1s still covers element warm-up.
   const environment = getRemotionEnvironment();
   const premountFrames = environment.isRendering ? 0 : Math.round(state.fps * 1);
-  const videoAudioGroups = continuousVideoAudioGroups(ordered, state.transitions);
+  const videoAudioGroups = continuousVideoAudioGroups(ordered, state.transitions, state.fps);
   const groupedVideoIds = new Set(videoAudioGroups.flatMap((group) => group.map((item) => item.id)));
 
   // In the Player, only the transition into the selected clip pays the dual
@@ -233,7 +233,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
   // group (audio already shares via ContinuousVideoAudio). Any per-clip
   // rendering concern (GL effects, background fill, transitions, denoise)
   // keeps the clip on its own element.
-  const sharedVisualGroups = videoAudioGroups.flatMap((group) => {
+  const sharedVisualGroups = legacyVisualVideoGroups(ordered, state.transitions).flatMap((group) => {
     // Split each audio-continuous group into shareable runs: a clip with GL
     // effects/transitions/animations keeps its own element and breaks the run.
     const runs: TimelineItem[][] = [];
@@ -272,7 +272,6 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
           key={`sv:${group[0]!.id}`}
           group={group}
           fit={fit}
-          muted={isMuted(group[0]!.track)}
           canvasW={state.width}
           canvasH={state.height}
           premountFor={premountFrames}
@@ -303,8 +302,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
               : item.kind === 'solid'
               ? <SolidLayer item={item} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius} />
               : <MediaFill item={item} frameOffset={-eb} fit={fillBackground ? 'contain' : fit}
-                  muted={isMuted(item.track)} groupedAudio={groupedVideoIds.has(item.id)}
-                  gainAt={(frame) => duckGain(item.track, frame)} canvasW={state.width} canvasH={state.height}
+                  canvasW={state.width} canvasH={state.height}
                   borderRadius={borderRadius} browserRenderer={browserRenderer}
                   onPreviewStatus={environment.isPlayer && item.id === selectedItemId && !selectedEffectStaticStatus
                     ? onSelectedPreviewStatus : undefined} />}
@@ -343,7 +341,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
           />
         </Sequence>
       ))}
-      {audio.map((item) => (
+      {[...audio, ...ordered.filter(item => item.kind === 'video' && item.src && !groupedVideoIds.has(item.id))].map((item) => (
         <AudioClip
           key={item.id}
           item={item}

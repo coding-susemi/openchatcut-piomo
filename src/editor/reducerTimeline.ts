@@ -1,6 +1,8 @@
 import type { TimelineState } from './types';
 import { selectedIdsOf } from './types';
 import { fitTimelineItems } from './clipFit';
+import { itemTickWindow, reconcileEditedTicks } from './reducerTickTiming';
+import { framePositionToTick, frameRateFromFps, TickError } from './ticks';
 import { reconcileTransitions } from './transitionReconcile';
 import { introducesTrackOverlap } from './trackCollision';
 import { removeItemsWithGroups } from './linkGroups';
@@ -13,7 +15,13 @@ import { OVERLAP_GUARDED_ACTIONS, remapSplitTransitionEndpoints, splitTimelineIt
 import { remapSplitTimelineCaptionReferences } from '../captions/reconcileSources';
 
 export function reduce(s: TimelineState, a: Action): TimelineState {
-  const applied = fitTimelineItems(applyAction(s, a));
+  let applied: TimelineState;
+  try {
+    applied = fitTimelineItems(reconcileEditedTicks(s, applyAction(s, a)));
+  } catch (error) {
+    if (error instanceof TickError || error instanceof RangeError) return s;
+    throw error;
+  }
   const next = OVERLAP_GUARDED_ACTIONS.has(a.type) && introducesTrackOverlap(s, applied)
     ? s
     : applied;
@@ -37,11 +45,10 @@ function applyAction(s: TimelineState, a: Action): TimelineState {
       if (!item || s.tracks?.[item.track]?.locked
         || !a.newId || s.items.some((candidate) => candidate.id === a.newId)
         || !Number.isFinite(a.atFrame)) return s;
-      // The frame domain is integral (snap, collision, timecode all assume it);
-      // a fractional cut point from a tool call must not enter the document.
-      const atFrame = Math.round(a.atFrame);
-      if (atFrame <= item.startFrame
-        || atFrame >= item.startFrame + item.durationInFrames) return s;
+      const atFrame = a.atFrame;
+      const clock = frameRateFromFps(s.fps), w = itemTickWindow(item, clock);
+      const cut = framePositionToTick(atFrame, clock);
+      if (cut <= w.start || cut >= w.end) return s;
       const [left, right] = splitTimelineItem(s, item, atFrame, a.newId);
       return remapSplitTimelineCaptionReferences({
         ...s,

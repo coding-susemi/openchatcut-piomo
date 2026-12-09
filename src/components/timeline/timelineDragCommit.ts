@@ -6,6 +6,7 @@ import type { EditorCommands } from '../../editor/store';
 import { hasOperationalTranscript } from '../../transcript/types';
 import type { Drag, EditMode } from './timelineUtil';
 import { isWindowedMotionGraphic } from '../../editor/motionGraphicTime';
+import { fineTrim } from './timelineTickDrag';
 
 /**
  * The right edge of the nearest same-track clip that ends at or before `baseStart`.
@@ -122,7 +123,15 @@ export function commitTimelineDragGesture(
   commands: EditorCommands,
   drag: Drag,
   editMode: EditMode,
+  finePixels?: number,
+  sourceHz?: number,
 ) {
+  if (finePixels !== undefined && (drag.mode === 'trim-left' || drag.mode === 'trim-right')) {
+    const item = state.items.find(it => it.id === drag.id);
+    const timing = item && fineTrim(item, state.fps, drag.mode === 'trim-left', finePixels, sourceHz);
+    if (timing) commands.setItemTiming(drag.id, timing);
+    return;
+  }
   if (drag.mode === 'slip') {
     if (Math.abs(drag.deltaF) >= 1e-6) commands.slipItem(drag.id, drag.deltaF);
   } else if (drag.mode === 'move') commitMoveGesture(state, commands, drag);

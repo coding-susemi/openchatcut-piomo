@@ -1,4 +1,4 @@
-import type { CURRENT_PROJECT_VERSION } from '../../shared/project-version.js';
+import type { CURRENT_PROJECT_VERSION, PROJECT_TIMEBASE } from '../../shared/project-version.js';
 import type { DesignStyle } from './designTypes.js';
 import type { MediaAsset, MediaFolder } from './mediaTypes.js';
 import type { Timeline } from './timelineTypes.js';
@@ -7,6 +7,7 @@ import type { Timeline } from './timelineTypes.js';
  * (manage_timelines). `version` makes persisted-document migrations explicit. */
 export interface ProjectDoc {
   version: typeof CURRENT_PROJECT_VERSION;
+  timebase?: typeof PROJECT_TIMEBASE;
   /** project-wide media pool, shared by every timeline */
   assets: MediaAsset[];
   mediaFolders: MediaFolder[];

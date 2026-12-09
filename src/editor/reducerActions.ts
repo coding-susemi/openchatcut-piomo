@@ -32,8 +32,8 @@ export type Action =
   | { type: 'add'; item: Omit<TimelineItem, 'startFrame'>; startFrame?: number; ripple?: boolean }
   | { type: 'updateProps'; id: string; patch: Record<string, unknown> }
   | ({ type: 'relinkTimelineItem'; id: string } & MediaAssetRelinkPatch)
-  | { type: 'move'; id: string; track?: TrackId; startFrame?: number }
-  | { type: 'retime'; id: string; startFrame?: number; durationInFrames?: number; srcInFrame?: number; ripple?: boolean }
+  | { type: 'move'; id: string; track?: TrackId; startFrame?: number; startTick?: string }
+  | { type: 'retime'; id: string; startTick?: string; durationTicks?: string; srcInTick?: string; startFrame?: number; durationInFrames?: number; srcInFrame?: number; ripple?: boolean }
   | { type: 'slip'; id: string; deltaInFrames: number }
   | { type: 'setVolume'; id: string; volume: number }
   | { type: 'setFade'; id: string; fadeInFrames?: number; fadeOutFrames?: number }

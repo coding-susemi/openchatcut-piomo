@@ -1,7 +1,9 @@
 import type { TimelineItem, TimelineState } from './types';
 import { hasOperationalTranscript } from '../transcript/types';
 import { newTranscriptGeneration } from '../transcript/identity';
-import { fillerIndices } from '../transcript/edit';
+import { fillerIndices, keptTickSegments, itemEditOpts } from '../transcript/edit';
+import { frameRateFromFps, framePositionToTick } from './ticks';
+import { itemTickWindow, timingPatch } from './reducerTickTiming';
 import type { Action } from './reducerActions';
 import { editedDuration } from './reducerTimelineHelpers';
 
@@ -21,6 +23,11 @@ function withEditedDuration(
 ): TimelineState {
   const target = s.items.find((it) => it.id === id);
   if (!target) return s;
+  const rate = frameRateFromFps(s.fps), w = itemTickWindow(target, rate);
+  const segments = target.kind === 'audio' && hasOperationalTranscript(target)
+    ? keptTickSegments(target.transcript, deleted, s.fps, itemEditOpts({ ...target, ...patch }), w.start, w.source) : null;
+  const exactDuration = segments?.reduce((sum, seg) => sum + seg.duration, 0n);
+  const timing = exactDuration === undefined ? {} : timingPatch(w.start, exactDuration || framePositionToTick(1, rate), w.source, rate);
   const durationInFrames = editedDuration({ ...target, ...patch }, deleted, s.fps);
   const oldEnd = target.startFrame + target.durationInFrames;
   const newEnd = target.startFrame + durationInFrames;
@@ -33,7 +40,7 @@ function withEditedDuration(
   return {
     ...s,
     items: s.items.map((it) => {
-      if (it.id === id) return { ...it, ...patch, durationInFrames };
+      if (it.id === id) return { ...it, ...patch, durationInFrames, ...timing };
       return pushed?.has(it.id) ? { ...it, startFrame: it.startFrame + delta } : it;
     }),
   };

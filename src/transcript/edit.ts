@@ -1,6 +1,7 @@
 import { msToFrame, type TranscriptWord, type TranscriptVariant } from './types';
 import { sourceFramesToTimelineFrames, sourceWindowForTimelineRange } from '../editor/sourceLimit';
 import { wordSegmentLookup } from './wordSegments';
+export { keptTickSegments } from '../editor/reducerTickTranscript.js';
 
 // Transcript-based editing: deleting a word removes its audible source range.
 // The kept audio = maximal runs of NON-deleted words, each run playing the

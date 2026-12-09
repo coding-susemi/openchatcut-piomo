@@ -300,6 +300,7 @@ try {
     sourceFilename: '源文件.bin',
     originalFilePath,
   };
+  sourceItem.startTick = '5292000';
   exportDoc.timelines[0]!.items[0] = sourceItem;
   exportDoc.timelines[0]!.multicamGroups = [{
     id: 'group_1',
@@ -356,6 +357,7 @@ try {
   assert.equal('media' in (lines[0] ?? {}), false, 'manifest never aggregates media base64 beside ProjectDoc');
   assert.equal(JSON.stringify(lines[0]).includes(originalFilePath), false, 'portable manifests never expose desktop absolute paths');
   const manifestDoc = lines[0]?.doc as ProjectDoc;
+  assert.equal(manifestDoc.timelines[0]!.items[0]!.startTick, '5292000', 'portable export retains sub-frame placement');
   assert.equal(manifestDoc.assets[0]?.sourceFilename, '源文件.bin', 'portable original filenames remain available');
   assert.equal(manifestDoc.assets[0]?.originalFilePath, undefined);
   assert.equal(manifestDoc.timelines[0]?.items[0]?.sourceFilename, '源文件.bin');

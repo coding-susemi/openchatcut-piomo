@@ -205,12 +205,13 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
               sourceAssetId: asset.id,
               name: asset.name,
               src: asset.src,
+              sourceSampleRateHz: asset.sourceSampleRateHz,
               sourceFilename: asset.sourceFilename,
               originalFilePath: asset.originalFilePath,
               sourceRevision: sourceRevisionOf(asset),
               sourceContentHash: asset.sourceContentHash,
               srcInFrame: typeof at?.srcInFrame === 'number'
-                ? Math.max(0, Math.round(at.srcInFrame))
+                ? Math.max(0, at.srcInFrame)
                 : undefined,
               volume: asset.kind === 'audio' || asset.kind === 'video' ? 1 : undefined,
               width: asset.width,
