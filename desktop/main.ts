@@ -1,6 +1,6 @@
 import './chdir-first.ts';
 import { existsSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   app,
@@ -11,7 +11,6 @@ import {
   screen,
   shell,
   type OpenDialogOptions,
-  type SaveDialogOptions,
 } from 'electron';
 import { buildTextContextMenuTemplate } from './context-menu.ts';
 import { bootTrace, bootTraceEnabled, runBootTraceScenario } from './boot-trace.ts';
@@ -35,11 +34,9 @@ import { readLocalTextFile } from '../server/agent-local-text.ts';
 import { browseLocalMedia } from '../server/agent-local-media.ts';
 import { modelCachePath } from '../shared/model-cache-path.ts';
 import { isTranscriptWindowPayload, TRANSCRIPT_WINDOW_CHANNELS, type TranscriptWindowPayload } from '../shared/transcript-window.ts';
-import {
-  resolveDesktopDevOrigin,
-  resolveDesktopPageUrlDecision,
-} from './page-origin.ts';
-import type { DesktopPageUrlDecision, DesktopPageUrlSurface } from './page-origin.ts';
+import { resolveDesktopDevOrigin } from './page-origin.ts';
+import { installDesktopPageGuards } from './page-guards.ts';
+import { installExportDirectoryIpc } from './export-directory-ipc.ts';
 import { configurePackagedRuntime, ensurePackagedRuntimeReady } from './packaged-runtime.ts';
 import { installAgentPathImportIpc } from './agent-path-import-ipc.ts';
 import { trustedDesktopHandler } from './trusted-ipc.ts';
@@ -56,18 +53,8 @@ import { applyDesktopWindowFrame, desktopWindowFrameOptions } from './window-fra
 import { applyResponsiveWindowScale, DESKTOP_UI_SCALE_MAX, DESKTOP_UI_SCALE_MIN, installResponsiveWindowScale, parseUserUiScale } from './window-scale.ts';
 import { migrateUiScaleBase } from './ui-scale-migration.ts';
 import { resolveInitialDesktopWindowBounds } from './window-scale.ts';
-import {
-  createExportDirectoryGrant,
-  type ExportDirectoryGrantDescriptor,
-} from '../server/export-destinations.ts';
 import { resolveExportRevealTarget } from './export-reveal.ts';
-import {
-  persistExportDirectory,
-  resolvePersistedExportDestination,
-  restorePersistedExportDirectory,
-  validatedDirectory,
-  validDesktopExportFilename,
-} from './export-directory-state.ts';
+import { resolvePersistedExportDestination } from './export-directory-state.ts';
 import { runDesktopSmokeProbe } from './smoke-probe.ts';
 import { exitSmoke, installSmokeWatchdog } from './smoke-lifecycle.ts';
 import { runtimeProfile } from '../server/runtime-profile.ts';
@@ -96,33 +83,6 @@ const SMOKE_TIMEOUT_MS = SMOKE_RENDER ? 240_000 : 90_000;
 let mainWindow: BrowserWindow | null = null;
 let directoryWatchForRestart: ReturnType<typeof installDirectoryWatchIpc> | undefined;
 
-function handOffExternalUrl(decision: DesktopPageUrlDecision): void {
-  if (decision.action !== 'open-external') return;
-  void shell.openExternal(decision.url).catch((error: unknown) => {
-    console.error('[desktop] failed to open external URL:', error);
-  });
-}
-
-function installDesktopPageGuards(win: BrowserWindow, trustedOrigin: string): void {
-  const guardNavigation = (surface: Extract<DesktopPageUrlSurface, 'navigation' | 'redirect'>) => (
-    event: { preventDefault(): void },
-    requestedUrl: string,
-  ): void => {
-    const decision = resolveDesktopPageUrlDecision(requestedUrl, trustedOrigin, surface);
-    if (decision.action === 'allow') return;
-    event.preventDefault();
-    handOffExternalUrl(decision);
-  };
-
-  win.webContents.on('will-navigate', guardNavigation('navigation'));
-  win.webContents.on('will-redirect', guardNavigation('redirect'));
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    const decision = resolveDesktopPageUrlDecision(url, trustedOrigin, 'popup');
-    handOffExternalUrl(decision);
-    return { action: 'deny' };
-  });
-}
-
 function registerDesktopHandlers(trustedOrigin: string): void {
   ipcMain.handle('openchatcut:select-directory', trustedDesktopHandler(trustedOrigin, async (event, requestedPath: unknown) => {
     const parent = BrowserWindow.fromWebContents(event.sender);
@@ -139,65 +99,7 @@ function registerDesktopHandlers(trustedOrigin: string): void {
       : await dialog.showOpenDialog(options);
     return result.canceled ? null : (result.filePaths[0] ?? null);
   }));
-  const exportStatePath = join(app.getPath('userData'), 'export-destination.json');
-  let activeExportDirectory: {
-    directory: string;
-    grant: ExportDirectoryGrantDescriptor;
-  } | null = null;
-  ipcMain.handle('openchatcut:select-export-directory', trustedDesktopHandler(trustedOrigin, async (event) => {
-    const parent = BrowserWindow.fromWebContents(event.sender);
-    const options: OpenDialogOptions = {
-      title: '选择导出目录',
-      defaultPath: app.getPath('videos'),
-      properties: ['openDirectory', 'createDirectory'],
-    };
-    const result = parent
-      ? await dialog.showOpenDialog(parent, options)
-      : await dialog.showOpenDialog(options);
-    if (result.canceled || !result.filePaths[0]) return null;
-    const directory = await validatedDirectory(result.filePaths[0]);
-    if (!directory) throw new Error('所选导出目录不可用');
-    const grant = createExportDirectoryGrant(directory);
-    activeExportDirectory = { directory, grant };
-    await persistExportDirectory(exportStatePath, directory, grant.grantId);
-    return grant;
-  }));
-  ipcMain.handle('openchatcut:select-export-file', trustedDesktopHandler(trustedOrigin, async (
-    event,
-    suggestedFilename: unknown,
-  ) => {
-    if (!validDesktopExportFilename(suggestedFilename)) {
-      throw new Error('invalid export filename');
-    }
-    const parent = BrowserWindow.fromWebContents(event.sender);
-    const options: SaveDialogOptions = {
-      title: '选择导出文件',
-      defaultPath: join(app.getPath('videos'), suggestedFilename),
-    };
-    const result = parent
-      ? await dialog.showSaveDialog(parent, options)
-      : await dialog.showSaveDialog(options);
-    if (result.canceled || !result.filePath) return null;
-    const filename = basename(result.filePath);
-    if (!validDesktopExportFilename(filename)) throw new Error('导出文件名无效');
-    const directory = await validatedDirectory(dirname(result.filePath));
-    if (!directory) throw new Error('所选导出目录不可用');
-    const grant = createExportDirectoryGrant(directory);
-    activeExportDirectory = { directory, grant };
-    await persistExportDirectory(exportStatePath, directory, grant.grantId);
-    return { ...grant, label: filename, filename };
-  }));
-  ipcMain.handle('openchatcut:restore-export-directory', trustedDesktopHandler(trustedOrigin, async () => {
-    const restored = await restorePersistedExportDirectory(exportStatePath);
-    if (!restored) return null;
-    if (activeExportDirectory?.directory === restored.directory) {
-      return activeExportDirectory.grant;
-    }
-    const grant = createExportDirectoryGrant(restored.directory);
-    activeExportDirectory = { directory: restored.directory, grant };
-    await persistExportDirectory(exportStatePath, restored.directory, grant.grantId, restored.state);
-    return grant;
-  }));
+  const exportStatePath = installExportDirectoryIpc(trustedOrigin);
   ipcMain.handle(
     LOCAL_MEDIA_IMPORT_CHANNEL,
     trustedDesktopHandler(trustedOrigin, createLocalMediaImportHandler(importLocalMedia)),

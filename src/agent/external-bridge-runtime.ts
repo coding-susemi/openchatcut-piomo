@@ -14,7 +14,11 @@ import {
 import { commitExternalProposal, type ExternalBridgePersistence } from './external-proposal-apply';
 import { DEFAULT_EXTERNAL_BRIDGE_PERSISTENCE, EXTERNAL_PROJECT_INDEX_WARNING } from './external-bridge-persistence-defaults';
 import { ExternalApprovalGate } from './external-approval-gate';
-import { ExternalSessionRunLedger, invocationFromApproval } from './external-run-ledger';
+import { ExternalSessionRunLedger } from './external-run-ledger';
+import {
+  confirmRealTool as resolveRealToolGuard, pendingGuard as readPendingGuard,
+  runRealTool as executeRealTool,
+} from './external-bridge-guards';
 import { finalizeExternalSessionRun } from './external-run-terminal';
 import { validateExternalInvocation } from './external-tool-schemas';
 import {
@@ -24,8 +28,6 @@ import { executeTool } from './tools';
 import { isExternalGlobalReadTool, isExternalRealTool } from './external-tool-policy';
 import { isProposalStale } from './proposal';
 import type { StoredExternalProposal } from '../persist/externalProposalStore';
-import { formatToolApprovalDetails } from './approval-details';
-import { redactTextForAgentRuntime } from './runtime-artifact';
 import { effectiveToolInvocationArgs } from './execution-policy';
 import { executeExternalGlobalReadTool } from './external-global-read';
 import { discardOrphanedExternalSessions, executeExternalSessionRecovery } from './external-session-recovery';
@@ -157,90 +159,13 @@ export class ExternalBridgeRuntime {
     return this.runEditorTool(requiredSession, name, invocationArgs, signal);
   }
 
-  private async runRealTool(
-    session: ExternalEditSession,
-    name: string,
-    args: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<unknown> {
-    if (session.status !== 'drafting') {
-      throw new ExternalEditSessionOutcomeError(
-        'rejected',
-        `Edit session ${session.id} is ${session.status}; real-project tools require drafting status.`,
-      );
-    }
-    const run = this.requireRun(session.id);
-    const operationId = typeof args.operationId === 'string' ? args.operationId : undefined;
-    const approved = await this.approvalGate.consume({
-      sessionId: session.id, runId: run.runId, tool: name, args, operationId,
-    });
-    if (!approved) {
-      // auto (YOLO) sessions skip the confirmation card entirely — the
-      // client explicitly opted into unapproved real-project execution.
-      if (session.approvalMode === 'auto') {
-        const invocation = await run.requested(name, args);
-        return run.executeApprovedTool(invocation, args, this.getContext(), signal);
-      }
-      return this.requestRealToolApproval(session, run, name, args);
-    }
-    return run.executeApprovedTool(
-      invocationFromApproval(approved),
-      args,
-      this.getContext(),
-      signal,
-    );
-  }
-
-  private async requestRealToolApproval(
-    session: ExternalEditSession,
-    run: ExternalSessionRunLedger,
-    tool: string,
-    args: Record<string, unknown>,
-  ): Promise<Record<string, unknown>> {
-    const invocation = await run.requested(tool, args);
-    const presentation = formatToolApprovalDetails(tool, args);
-    const guard = await this.approvalGate.request({
-      sessionId: session.id,
-      runId: run.runId,
-      toolCallId: invocation.toolCallId,
-      tool,
-      argsDigest: invocation.argsDigest,
-      operationId: invocation.operationId,
-      summary: presentation.summary,
-      details: presentation.details,
-    }, (entry) => run.approvalRequested(entry));
-    this.onGuardRequest?.({
-      kind: 'real_tool_confirmation', id: guard.guardId, sessionId: session.id, tool,
-      summary: guard.summary, details: guard.details,
-      argsDigest: guard.argsDigest,
-      operationId: guard.operationId ? redactTextForAgentRuntime(guard.operationId) : undefined,
-    });
-    return {
-      needs_confirmation: true,
-      confirmationId: guard.guardId,
-      tool,
-      status: 'pending',
-      note: '这个操作会作用于真实工程。请在 OpenChatCut 中确认后重试同一次调用。',
-    };
+  private runRealTool(session: ExternalEditSession, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    return executeRealTool({ approvalGate: this.approvalGate, onGuardRequest: () => this.onGuardRequest, requireRun: (sessionId) => this.requireRun(sessionId), getContext: this.getContext }, session, name, args, signal);
   }
   async confirmRealTool(guardId: string, allow: boolean): Promise<void> {
-    await this.approvalGate.resolve(guardId, allow, async (binding, decision) => {
-      const run = this.runs.get(binding.sessionId);
-      if (!run || run.runId !== binding.runId) {
-        throw new Error(`Agent run ${binding.runId} is not active.`);
-      }
-      await run.approvalDecision(binding, decision);
-    });
+    return resolveRealToolGuard({ approvalGate: this.approvalGate, runs: this.runs }, guardId, allow);
   }
-  pendingGuard(): ExternalGuardRequest | null {
-    const pending = this.approvalGate.pending();
-    return pending ? {
-      kind: 'real_tool_confirmation', id: pending.guardId, sessionId: pending.sessionId, tool: pending.tool,
-      summary: pending.summary, details: pending.details,
-      argsDigest: pending.argsDigest,
-      operationId: pending.operationId ? redactTextForAgentRuntime(pending.operationId) : undefined,
-    } : null;
-  }
+  pendingGuard(): ExternalGuardRequest | null { return readPendingGuard(this.approvalGate); }
 
   async apply(
     selected: Set<number>,

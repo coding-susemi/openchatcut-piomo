@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Thumbnail, type CallbackListener, type PlayerRef } from '@remotion/player';
 import { theme, themeAlpha } from '../theme';
 import { TimelineComposition, type TimelineCompositionProps } from '../editor/TimelineComposition';
@@ -29,54 +29,16 @@ import { ReviewCommentsButton, type ReviewOpenRequest } from '../review/ReviewCo
 import { usePreviewProjectDoc } from '../media/previewMedia';
 import { useContentStableProject, useContentStableTimeline } from '../editor/selectionStable';
 import { PreviewPlayerSurface } from './preview/PreviewPlayerSurface';
-import {
-  getPreviewSourceMode,
-  setPreviewSourceMode,
-  subscribeQualityMode,
-  type PreviewSourceMode,
-} from '../media/qualityPolicy';
+import { PreviewSourceToggle } from './preview/PreviewSourceToggle';
+import { useVisibleMediaLoading } from './preview/useVisibleMediaLoading';
 import type { SlipPreview } from '../editor/slip';
 import { SlipTwoUpPreview } from './SlipTwoUpPreview';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
 import { PreviewTransformOverlay } from './preview/PreviewTransformOverlay';
 import { fitPreviewCanvasSize, previewPaddedClientSize, previewStageContentSize, type PreviewCanvasSize } from './preview/previewCanvasGeometry';
 
-const MEDIA_LOADING_NOTICE_DELAY_MS = 160;
-
-const PREVIEW_SOURCE_CYCLE: readonly PreviewSourceMode[] = ['auto', 'original', 'proxy'];
-
 function previewStatusKey(status: Pick<SelectedPreviewStatus, 'kind' | 'targetId'>): string {
   return `${status.kind}\u0000${status.targetId}`;
-}
-
-function PreviewSourceToggle() {
-  const t = useT();
-  const mode = useSyncExternalStore(subscribeQualityMode, getPreviewSourceMode, getPreviewSourceMode);
-  const label = mode === 'original' ? t('高清') : mode === 'proxy' ? t('流畅') : t('自动');
-  const title = mode === 'original'
-    ? t('高清：显示原始素材，画质最好，可能更吃性能')
-    : mode === 'proxy'
-      ? t('流畅：使用轻量副本，播放更流畅')
-      : t('自动：跟随画质策略（画质优先=高清，均衡=流畅）');
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        const index = PREVIEW_SOURCE_CYCLE.indexOf(mode);
-        setPreviewSourceMode(PREVIEW_SOURCE_CYCLE[(index + 1) % PREVIEW_SOURCE_CYCLE.length]!);
-      }}
-      title={title}
-      aria-label={title}
-      style={{
-        fontSize: 11, lineHeight: 1, padding: '3px 8px', borderRadius: 5, cursor: 'pointer',
-        border: `0.5px solid ${theme.border}`,
-        background: mode === 'original' ? theme.panelAlt : 'transparent',
-        color: mode === 'auto' ? theme.textDim : theme.text,
-      }}
-    >
-      {t('预览画质')}: {label}
-    </button>
-  );
 }
 
 interface PreviewPanelProps {
@@ -199,39 +161,11 @@ export const PreviewPanel = memo(function PreviewPanel({
     () => mediaLoadingFallbacks.map(previewStatusKey).sort(),
     [mediaLoadingFallbacks],
   );
-  const mediaLoadingStartedAtRef = useRef(new Map<string, number>());
-  const [visibleMediaLoading, setVisibleMediaLoading] = useState<{ key: string; startedAt: number } | null>(null);
-  useEffect(() => {
-    const startedAt = mediaLoadingStartedAtRef.current;
-    const activeKeys = new Set(mediaLoadingKeys);
-    for (const key of startedAt.keys()) {
-      if (!activeKeys.has(key)) startedAt.delete(key);
-    }
-    const now = Date.now();
-    for (const key of mediaLoadingKeys) {
-      if (!startedAt.has(key)) startedAt.set(key, now);
-    }
-    let nextKey: string | undefined;
-    let nextVisibleAt = Number.POSITIVE_INFINITY;
-    for (const key of mediaLoadingKeys) {
-      const visibleAt = startedAt.get(key)! + MEDIA_LOADING_NOTICE_DELAY_MS;
-      if (visibleAt < nextVisibleAt) {
-        nextKey = key;
-        nextVisibleAt = visibleAt;
-      }
-    }
-    if (!nextKey) return undefined;
-    const nextStartedAt = startedAt.get(nextKey)!;
-    const timeout = window.setTimeout(
-      () => setVisibleMediaLoading({ key: nextKey, startedAt: nextStartedAt }),
-      Math.max(0, nextVisibleAt - now),
-    );
-    return () => window.clearTimeout(timeout);
-  }, [mediaLoadingKeys]);
+  const { visible: visibleMediaLoading, startedAt: mediaLoadingStartedAt } = useVisibleMediaLoading(mediaLoadingKeys);
   const visibleMediaLoadingFallback = mediaLoadingFallbacks.find((status) => {
     const key = previewStatusKey(status);
     if (!visibleMediaLoading || key !== visibleMediaLoading.key) return false;
-    return mediaLoadingStartedAtRef.current.get(key) === visibleMediaLoading.startedAt;
+    return mediaLoadingStartedAt.get(key) === visibleMediaLoading.startedAt;
   });
   const visibleShaderFallback = durableShaderFallback ?? visibleMediaLoadingFallback;
   const offlineNames = [...new Set(renderProject.timelines

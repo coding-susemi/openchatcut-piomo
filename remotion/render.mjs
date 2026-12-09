@@ -3,7 +3,7 @@
 // Headless Lambda-style render: templates are compiled
 // at render time in headless Chrome exactly as the Player does, so audio muxes
 // natively and no template porting is needed.
-import { makeCancelSignal, openBrowser, RenderInternals, selectComposition, renderMedia, renderStill } from '@remotion/renderer';
+import { openBrowser, RenderInternals, selectComposition, renderMedia, renderStill } from '@remotion/renderer';
 import { rm } from 'node:fs/promises';
 import {
   h264FfmpegOverride,
@@ -15,19 +15,18 @@ import {
   h264HardwareSupportsDimensions,
   SOFTWARE_H264_PROFILE,
 } from './performance.mjs';
-import { compensateAacEncoderDelay, remotionFfRunner, rendersRemotionAacTrack } from './aac-encoder-delay.mjs';
 import { renderDirectHardware } from './direct-hardware.mjs';
 import { assertMaterializedRenderSnapshot, normalizeH264Profile } from './render-contract.mjs';
-import { resolveRenderTimeout } from './render-timeout.mjs';
 import { getServeUrl } from './serve-bundle.mjs';
-import { resolveServerVideoDecoder } from './video-decoder.mjs';
+import {
+  COMPOSITION_ID, binariesDirectory, browserExecutable, remotionCancelSignal,
+  renderTimeoutInMilliseconds, serverInputProps,
+} from './render-environment.mjs';
+import { renderMediaWithAlignedAudio } from './render-audio.mjs';
 
 export { prebuildServeBundle, setUploadsDirProvider } from './serve-bundle.mjs';
 
 export { assertMaterializedRenderSnapshot } from './render-contract.mjs';
-
-const COMPOSITION_ID = 'timeline';
-const renderTimeoutInMilliseconds = () => resolveRenderTimeout();
 
 /** Renderer GL backend. Default angle (Metal on macOS, D3D on Windows);
  *  Linux prefers angle-egl (works without X11). CC_RENDER_GL overrides for
@@ -38,19 +37,11 @@ function resolveRenderGlBackend() {
   if (override && RENDER_GL_OVERRIDES.has(override)) return override;
   return process.platform === 'linux' ? 'angle-egl' : 'angle';
 }
-const browserExecutable = () => process.env.CC_BROWSER_EXECUTABLE || undefined;
-const binariesDirectory = () => process.env.CC_REMOTION_BINARIES_DIR || null;
 // The direct hardware attempt needs an ffmpeg with the platform's hardware encoders. The
 // packaged Windows app mirrors one with the static build swapped in; elsewhere it is the
 // ordinary directory. Nothing else may render from it: the static build has no libfdk_aac,
 // so Remotion's own AAC encode fails there (issue #223).
 const hardwareBinariesDirectory = () => process.env.CC_REMOTION_HARDWARE_BINARIES_DIR || binariesDirectory();
-
-/** Every server render tells the composition which decoder feeds its video
- *  frames (see video-decoder.mjs); the Player and browser export never set it. */
-function serverInputProps(props) {
-  return { ...props, serverVideoDecoder: resolveServerVideoDecoder() };
-}
 
 export function currentRenderConcurrency() {
   return resolveRenderConcurrency();
@@ -66,14 +57,6 @@ export function remotionHardwareFfmpegPath() {
   });
 }
 
-const offthreadVideoThreads = () => resolveOffthreadVideoThreads();
-function remotionCancelSignal(signal) {
-  if (!signal) return undefined;
-  const cancellation = makeCancelSignal();
-  if (signal.aborted) cancellation.cancel();
-  else signal.addEventListener('abort', cancellation.cancel, { once: true });
-  return cancellation.cancelSignal;
-}
 /**
  * Own one browser across composition selection and the render which consumes it.
  * Closing that browser is the supported cancellation boundary for selectComposition.
@@ -106,18 +89,6 @@ export async function withAbortableCompositionSelection({
     signal?.removeEventListener('abort', onAbort);
     await closeBrowser();
   }
-}
-
-/** renderMedia, then restore the AAC encoder delay its ADTS audio track dropped (see aac-encoder-delay.mjs). */
-async function renderMediaWithAlignedAudio(options, abortSignal) {
-  const result = await renderMedia(options);
-  if (rendersRemotionAacTrack(options)) {
-    await compensateAacEncoderDelay({
-      file: options.outputLocation,
-      run: remotionFfRunner({ binariesDirectory: options.binariesDirectory ?? binariesDirectory(), signal: abortSignal }),
-    });
-  }
-  return result;
 }
 
 function directHardwareRenderer(directBinaries, abortSignal) {

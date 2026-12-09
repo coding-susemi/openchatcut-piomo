@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { AbsoluteFill, Sequence, getRemotionEnvironment, useCurrentFrame } from 'remotion';
 import { CaptionsLayer } from '../captions/CaptionsLayer';
 import { GlTransition } from '../gl/GlTransition';
 import { ALL_FX, registerCustomFx } from '../gl/fx/effects';
 import { selectTransitionPreviewAdapter, staticEffectPreviewStatus, staticPreviewFallbackStatus } from '../gl/previewAdapter';
-import type { SelectedPreviewStatus, SelectedPreviewStatusListener } from '../gl/previewAdapter';
+import type { SelectedPreviewStatus } from '../gl/previewAdapter';
 import { timelineItemAssetId } from './mediaAssetUsage';
 import { captionOverlayVisible, captionTrackEntries, CSS_TRANSITION_TYPES, isAudioTransition, isRasterMediaKind, isVisualItemKind, timelineTrackIds, trackKind } from './types';
 import { previewTextEditFields } from '../components/preview/previewTextEdit';
-import type { AspectFit, CssTransitionType, GlslTransitionType, ProjectDoc, Timeline, TimelineItem, TimelineState, TransitionDirection } from './types';
+import type { AspectFit, CssTransitionType, GlslTransitionType, ProjectDoc, Timeline, TimelineItem, TransitionDirection } from './types';
+import { SelectedPreviewStatusReporter, type TimelineCompositionProps } from './TimelineCompositionParts';
+export type { TimelineCompositionProps } from './TimelineCompositionParts';
 import { sourceFrameAt } from './sourceLimit';
 import { nestedSequenceFrom, resolveTimelineRenderPlan, SequenceGraphError, type SequenceGraphLimits } from './sequenceGraph';
 import { PreviewTransitionIn } from './transitionPreview.tsx';
@@ -23,7 +25,7 @@ import { AudioClip, BackgroundFillLayer, ContinuousVideoAudio, MediaFill, Shared
 import { firstGlEffect } from '../gl/clipEffects';
 import { continuousVideoAudioGroups, shareableVisualItem } from './transitionAudio';
 import { ItemLayer, SolidLayer, TextLayer, WatermarkLayer } from './TimelineGraphicLayers';
-import { isServerVideoDecoder, ServerVideoDecoderContext, type ServerVideoDecoder } from './serverVideoDecoder';
+import { isServerVideoDecoder, ServerVideoDecoderContext } from './serverVideoDecoder';
 
 const GRID = 'repeating-conic-gradient(#242424 0% 25%, #1c1c1c 0% 50%) 50% / 40px 40px';
 
@@ -81,44 +83,6 @@ function NestedSequenceLayer({ item, project, parentWidth, parentHeight, fit, fr
   );
 }
 
-
-// Renders the ENTIRE timeline. Visual tracks composite bottom-up: V1 then V2 on
-// top. Audio items (A1/A2) play via <Audio> and produce no picture.
-export type TimelineCompositionProps = Record<string, unknown> & {
-  state: TimelineState;
-  project?: ProjectDoc;
-  timelineId?: string;
-  sequenceLimits?: SequenceGraphLimits;
-  /** Mute all descendant audio when a containing sequence track is muted. */
-  forceMuted?: boolean;
-  transparent?: boolean;
-  /** Use @remotion/media so @remotion/web-renderer can decode media via WebCodecs. */
-  browserRenderer?: boolean;
-  /** Headless server render only (set by remotion/render.mjs): the video frame decoder. */
-  serverVideoDecoder?: ServerVideoDecoder;
-  /** The selected clip is the Player's explicit full-fidelity GL preview target. */
-  selectedItemId?: string | null;
-  onSelectedPreviewStatus?: SelectedPreviewStatusListener;
-};
-
-function SelectedPreviewStatusReporter({ status, listener }: {
-  status: SelectedPreviewStatus;
-  listener?: SelectedPreviewStatusListener;
-}) {
-  useEffect(() => {
-    if (!listener) return undefined;
-    const snapshot = {
-      kind: status.kind,
-      targetId: status.targetId,
-      adapter: status.adapter,
-      phase: status.phase,
-      fallbackReason: status.fallbackReason,
-    };
-    listener(snapshot);
-    return () => listener({ ...snapshot, phase: 'inactive' });
-  }, [listener, status.kind, status.targetId, status.adapter, status.phase, status.fallbackReason]);
-  return null;
-}
 
 function TimelineContent({ state, project, transparent, browserRenderer = false, selectedItemId, onSelectedPreviewStatus, sequenceLimits, forceMuted = false }: TimelineCompositionProps) {
   const [readyGlWindows, setReadyGlWindows] = useState<Set<string>>(() => new Set());
