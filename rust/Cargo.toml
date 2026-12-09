@@ -1,7 +1,7 @@
 # OpenChatCut Rust workspace for the FilmCraft architecture port.
 [workspace]
 resolver = "3"
-members = ["crates/occ-time"]
+members = ["crates/occ-time", "crates/occ-media-core"]
 
 [workspace.package]
 edition = "2024"
