@@ -1,7 +1,9 @@
 use super::runs::Record;
-use crate::json::{self, Json};
+use super::view::{Tape, View};
+use crate::json;
 use crate::{Error, Result};
 use occ_time::TICKS_PER_SECOND;
+use std::borrow::Cow;
 
 const PER_MS: i64 = TICKS_PER_SECOND / 1000;
 pub fn excerpt(text: &str, units: usize) -> String {
@@ -52,45 +54,53 @@ fn chat_reaction(s: &str) -> bool {
     }
     false
 }
-fn add_item(v: &Json) -> Option<&Json> {
+fn add_item<'a, V: View<'a>>(v: V) -> Option<V> {
     v.get("addChatItemAction")?.get("item")
 }
-fn message(v: &Json) -> String {
+fn message<'a, V: View<'a>>(v: V) -> Cow<'a, str> {
     let msg = v.get("message");
-    if let Some(runs) = msg
-        .and_then(|o| o.get("runs"))
-        .and_then(Json::array)
-        .filter(|a| !a.is_empty())
-    {
-        return runs
-            .iter()
-            .filter_map(|r| {
-                r.get("text")
-                    .and_then(Json::string)
-                    .or_else(|| r.get("emoji")?.get("shortcuts")?.array()?.first()?.string())
-            })
-            .collect::<String>();
+    if let Some(runs) = msg.and_then(|m| m.get("runs")) {
+        let mut iter = runs.items();
+        let text = |r: V| {
+            r.get("text")
+                .and_then(View::string)
+                .or_else(|| r.get("emoji")?.get("shortcuts")?.items().next()?.string())
+                .unwrap_or("")
+        };
+        if let Some(first) = iter.next() {
+            let mut out = Cow::Borrowed(text(first));
+            for r in iter {
+                out.to_mut().push_str(text(r));
+            }
+            return out;
+        }
     }
-    msg.and_then(|m| m.get("simpleText"))
-        .and_then(Json::string)
-        .or_else(|| v.get("purchaseAmountText")?.get("simpleText")?.string())
-        .unwrap_or("")
-        .to_owned()
+    Cow::Borrowed(
+        msg.and_then(|m| m.get("simpleText"))
+            .and_then(View::string)
+            .or_else(|| v.get("purchaseAmountText")?.get("simpleText")?.string())
+            .unwrap_or(""),
+    )
 }
-pub fn chat(line: &str, ordinal: u64) -> Result<Option<Record>> {
+pub fn chat(line: &str, ordinal: u64, tape: &mut Tape) -> Result<Option<Record>> {
     if !line.starts_with('{') {
         return Ok(None);
     }
-    let entry = match json::parse(line.as_bytes()) {
-        Ok(e) => e,
-        Err(Error::Invalid(_)) => return Ok(None),
-        Err(e) => return Err(e),
-    };
+    if let Some(entry) = tape.parse(line) {
+        return extract(entry, ordinal);
+    }
+    match json::parse(line.as_bytes()) {
+        Ok(entry) => extract(&entry, ordinal),
+        Err(Error::Invalid(_)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+pub(super) fn extract<'a, V: View<'a>>(entry: V, ordinal: u64) -> Result<Option<Record>> {
     let replay = entry.get("replayChatItemAction");
     let offset = replay
         .and_then(|r| r.get("videoOffsetTimeMsec"))
         .or_else(|| entry.get("videoOffsetTimeMsec"));
-    let Some(Json::Num(s) | Json::Str(s)) = offset else {
+    let Some(s) = offset.and_then(|v| v.string().or_else(|| v.number())) else {
         return Ok(None);
     };
     let Ok(ms) = s.parse::<i64>() else {
@@ -104,17 +114,16 @@ pub fn chat(line: &str, ordinal: u64) -> Result<Option<Record>> {
         .ok_or(Error::Limit("timestamp range"))?;
     let item = replay
         .and_then(|r| r.get("actions"))
-        .and_then(Json::array)
-        .and_then(|a| a.iter().find_map(add_item))
-        .or_else(|| add_item(&entry));
-    let Some((key, v)) = item.and_then(Json::fields).and_then(|a| {
-        a.iter()
+        .and_then(|a| a.items().find_map(add_item))
+        .or_else(|| add_item(entry));
+    let Some((key, v)) = item.and_then(|i| {
+        i.fields()
             .find(|(k, _)| k.starts_with("liveChat") && k.ends_with("Renderer"))
     }) else {
         return Ok(None);
     };
     let paid = matches!(
-        &**key,
+        key,
         "liveChatPaidMessageRenderer" | "liveChatPaidStickerRenderer"
     );
     let raw = message(v);
@@ -126,8 +135,30 @@ pub fn chat(line: &str, ordinal: u64) -> Result<Option<Record>> {
         text = "superchat";
     }
     let react = paid || chat_reaction(text);
-    let rank = text.encode_utf16().count() as u32;
-    let text = excerpt(&text.split_whitespace().collect::<Vec<_>>().join(" "), 100);
+    let rank = if text.is_ascii() {
+        text.len()
+    } else {
+        text.encode_utf16().count()
+    } as u32;
+    // Only the display excerpt needs normalization, not the entire comment.
+    let text = text
+        .split_whitespace()
+        .flat_map(|word| word.chars().chain(std::iter::once(' ')));
+    let mut units = 0;
+    let mut display = String::with_capacity(raw.len().min(100));
+    for ch in text {
+        units += ch.len_utf16();
+        if units > 100 {
+            break;
+        }
+        display.push(ch);
+    }
+    // The iterator adds a final separator not present in join(" "). If the
+    // excerpt ends at a real inter-word separator, it must remain intact.
+    if units <= 100 {
+        display.pop();
+    }
+    let text = display;
     Ok(Some(Record {
         key: (tick, ordinal),
         weight: 1 + 2 * react as u32 + 3 * paid as u32,

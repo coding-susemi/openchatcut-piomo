@@ -1,4 +1,6 @@
-import { join } from 'node:path';
+import { basename, isAbsolute, join, relative } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { CoreError, requestCore } from './media-core/client.ts';
 import {
   DIRECTORY_SCAN_MAX_FILES, DIRECTORY_SCAN_MAX_DEPTH, DIRECTORY_SCAN_MAX_ENTRIES,
   DirectoryScanLimitError, type DirectoryScanProgress,
@@ -24,6 +26,36 @@ export async function scanImportDirectory(
   onProgress: (progress: DirectoryScanProgress) => void = () => undefined,
   mediaOnly = false,
 ): Promise<readonly ScanCandidate[]> {
+  // Only a watch backed by the actual Node filesystem can be enumerated in
+  // another process. Virtual/injected entry iterators must run on their owner.
+  if (dependencies.iterateEntries && 'realpath' in dependencies && dependencies.realpath === realpath && isAbsolute(root)) {
+    const controller = new AbortController();
+    const check = () => { if (cancelled()) controller.abort(new DirectoryImportCancelledError()); };
+    check();
+    const timer = setInterval(check, 20);
+    try {
+      const { header, payload } = await requestCore('directoryIndex', { path: root, mediaOnly }, { signal: controller.signal });
+      const rows: ScanCandidate[] = JSON.parse(payload.toString('utf8'));
+      if (!Array.isArray(rows) || rows.some(r => !r || typeof r.path !== 'string' || basename(r.path) !== r.name
+        || !isAbsolute(r.path) || /^(?:\.\.(?:[/\\]|$))/.test(relative(root, r.path)) || isAbsolute(relative(root, r.path)))
+        || typeof header.scannedEntries !== 'number' || typeof header.mediaFiles !== 'number') throw Error('invalid directory reply');
+      onProgress({ scannedEntries: header.scannedEntries, mediaFiles: header.mediaFiles });
+      check();
+      controller.signal.throwIfAborted();
+      return rows.sort((a,b) => a.path.localeCompare(b.path));
+    } catch (e) {
+      check();
+      controller.signal.throwIfAborted();
+      if (e instanceof CoreError && e.code === 'limit_reached') {
+        if (e.message === 'directory depth') throw new DirectoryScanLimitError('depth', DIRECTORY_SCAN_MAX_DEPTH);
+        if (e.message === 'media files') throw new DirectoryScanLimitError('files', DIRECTORY_SCAN_MAX_FILES);
+        if (e.message === 'directory entries') throw new DirectoryScanLimitError('entries', DIRECTORY_SCAN_MAX_ENTRIES);
+        throw e;
+      }
+      // Do not retry a changed/inaccessible directory with a weaker walker.
+      if (e instanceof CoreError && ['invalid_input','io_error'].includes(e.code)) throw e;
+    } finally { clearInterval(timer); }
+  }
   const queue: Array<{ path: string; depth: number }> = [{ path: root, depth: 0 }];
   const candidates: ScanCandidate[] = [];
   let scannedEntries = 0;

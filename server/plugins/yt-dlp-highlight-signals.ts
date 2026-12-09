@@ -32,6 +32,7 @@ interface CaptionCue {
 }
 
 export interface ParsedHighlightSources {
+  readonly scored?: ScoredTracks;
   readonly title: string;
   readonly durationSeconds: number;
   readonly heatmap: readonly unknown[];
@@ -39,7 +40,13 @@ export interface ParsedHighlightSources {
   readonly captions: readonly string[];
 }
 
-interface HighlightMoment {
+export interface ScoredTracks {
+  readonly moments: readonly HighlightMoment[];
+  readonly endSeconds: number;
+  readonly bytesRead: number;
+}
+
+export interface HighlightMoment {
   readonly atSeconds: number;
   readonly score: number;
   readonly signal: HighlightSignal;
@@ -89,7 +96,9 @@ function capMoments(
   const kept: HighlightMoment[] = [];
   for (const moment of [...moments].sort((a, b) => b.score - a.score || a.atSeconds - b.atSeconds)) {
     if (kept.length >= limit) break;
-    if (kept.some((other) => Math.abs(other.atSeconds - moment.atSeconds) < separationSeconds)) continue;
+    // 555.8 - 495.8 rounds just below 60. Compare on the input clock.
+    if (kept.some((other) => Math.abs(Math.round(other.atSeconds * 1000) - Math.round(moment.atSeconds * 1000))
+      < separationSeconds * 1000)) continue;
     kept.push(moment);
   }
   return kept.sort((a, b) => a.atSeconds - b.atSeconds);
@@ -188,8 +197,12 @@ function bestChatSamples(
 ): string[] {
   const seen = new Set<string>();
   const picked: string[] = [];
+  // Restoring a window from its center (e.g. 548.3 + 7.5 - 7.5) can
+  // round past its first message. Replay offsets are integer milliseconds.
+  const start = Math.round(startSeconds * 1000) / 1000;
+  const end = Math.round(endSeconds * 1000) / 1000;
   const ranked = messages
-    .filter((message) => message.atSeconds >= startSeconds && message.atSeconds < endSeconds)
+    .filter((message) => message.atSeconds >= start && message.atSeconds < end)
     .sort((a, b) => Number(b.paid) - Number(a.paid)
       || Number(b.reaction) - Number(a.reaction)
       || b.text.length - a.text.length);
@@ -215,14 +228,15 @@ export function chatMoments(messages: readonly ParsedChatMessage[]): HighlightMo
   let right = 0;
   for (let index = 0; index < messages.length; index += 1) {
     const start = messages[index]!.atSeconds;
+    const end = (Math.round(start * 1000) + CHAT_WINDOW_SECONDS * 1000) / 1000;
     if (right < index) right = index;
-    while (right < messages.length && messages[right]!.atSeconds < start + CHAT_WINDOW_SECONDS) right += 1;
+    while (right < messages.length && messages[right]!.atSeconds < end) right += 1;
     const count = right - index;
     const reactions = reactionPrefix[right]! - reactionPrefix[index]!;
     const paid = paidPrefix[right]! - paidPrefix[index]!;
     windows.push({ start, index, right, raw: count + reactions * 2 + paid * 3 });
   }
-  const max = Math.max(...windows.map((window) => window.raw));
+  const max = windows.reduce((best, window) => Math.max(best, window.raw), 0);
   if (max <= 0) return [];
   const threshold = Math.max(3, max * 0.35);
   const moments = capMoments(windows
@@ -298,7 +312,7 @@ export function captionMoments(cues: readonly CaptionCue[]): HighlightMoment[] {
     }
     windows.push({ start, count: right - index, raw: right - index + reactions * 2 + exclamations, quote });
   }
-  const max = Math.max(...windows.map((window) => window.raw));
+  const max = windows.reduce((best, window) => Math.max(best, window.raw), 0);
   if (max <= 0) return [];
   const threshold = Math.max(2, max * 0.4);
   const moments = windows
@@ -323,7 +337,7 @@ function resolveDuration(
   const bucketEnd = parseHeatmapBuckets(source.heatmap).reduce((max, bucket) => Math.max(max, bucket.endSeconds), 0);
   const chatEnd = messages[messages.length - 1]?.atSeconds ?? 0;
   const cueEnd = cues[cues.length - 1]?.endSeconds ?? 0;
-  return Math.max(bucketEnd, chatEnd, cueEnd);
+  return Math.max(bucketEnd, chatEnd, cueEnd, source.scored?.endSeconds ?? 0);
 }
 
 function candidateReason(signals: readonly HighlightSignal[], chatCount: number): string {
@@ -400,8 +414,8 @@ export function summarizeHighlights(
   const messages = parseLiveChat(source.liveChat);
   const cues = parseCaptionCues(source.captions.join('\n\n'));
   const heatmap = heatmapMoments(source.heatmap);
-  const chat = chatMoments(messages);
-  const captions = captionMoments(cues);
+  const chat = source.scored?.moments.filter(m => m.signal === 'live_chat') ?? chatMoments(messages);
+  const captions = source.scored?.moments.filter(m => m.signal === 'captions') ?? captionMoments(cues);
   const durationSeconds = resolveDuration(source, messages, cues);
   const signalsUsed = SIGNAL_ORDER.filter((signal) => {
     if (signal === 'heatmap') return heatmap.length > 0;

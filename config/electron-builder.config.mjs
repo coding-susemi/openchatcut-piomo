@@ -117,6 +117,7 @@ export default {
     { from: 'dist', to: 'dist', filter: ['**/*', '!media/uploads/**'] },
     { from: 'desktop-dist/remotion-bundle', to: 'remotion-bundle' },
     { from: 'desktop-dist/chrome-headless-shell', to: 'chrome-headless-shell' },
+    { from: `desktop-dist/occ-media-core/${target}`, to: `occ-media-core/${target}` },
     // FilmCraft architecture-port attribution; shipped next to every installer.
     { from: 'THIRD_PARTY_NOTICES', to: 'THIRD_PARTY_NOTICES' },
   ],

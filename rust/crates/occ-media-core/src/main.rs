@@ -69,7 +69,17 @@ impl Reply {
     }
 }
 fn main() -> std::process::ExitCode {
-    match ipc::serve(io::stdin().lock(), io::stdout()) {
+    let result = ipc::serve(io::stdin().lock(), io::stdout());
+    // On EOF the scoped worker has joined and dropped its spill files. If
+    // Node disappeared before its finalizer, release the empty session root.
+    // Never recursively remove a caller-supplied path or a general temp dir.
+    let temp = std::env::temp_dir();
+    if std::env::var_os("OCC_CORE_SESSION").as_deref().map(std::path::Path::new) == Some(temp.as_path())
+        && temp.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("occ-core-session-"))
+    {
+        let _ = std::fs::remove_dir(temp);
+    }
+    match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("occ-media-core: {e}");

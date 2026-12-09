@@ -11,6 +11,9 @@ import {
 import { availableParallelism, constants, setPriority } from 'node:os';
 
 const activeMediaProcesses = new Set<ChildProcess>();
+process.once('exit', () => {
+  for (const child of activeMediaProcesses) child.kill('SIGKILL');
+});
 let mediaStartsPaused = false;
 /** Refuse shutdown while a child could outlive Electron and keep writing media. */
 export function pauseMediaProcessesForRestart(): () => void {
