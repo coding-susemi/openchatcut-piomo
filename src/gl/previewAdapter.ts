@@ -1,5 +1,6 @@
 import { GLSL_TRANSITION_TYPES } from '../editor/types';
 import type { TransitionItem } from '../editor/types';
+import type { ColorPipeline } from './colorPipeline';
 
 export type SelectedPreviewKind = 'effect' | 'transition';
 /** Stable cached-preview intent. Transient selection/readiness is not a cache input. */
@@ -44,13 +45,15 @@ export interface TransitionPreviewAdapterPlan {
 
 export function selectTransitionPreviewAdapter(input: {
   mode: PreviewAdapterMode;
+  colorPipeline?: ColorPipeline;
   selected: boolean;
   type: TransitionItem['type'];
   texturable: boolean;
   hasShader: boolean;
 }): TransitionPreviewAdapterPlan {
-  const glDeclared = GLSL_TRANSITION_TYPES.has(input.type);
-  if (glDeclared && input.texturable && input.hasShader && (input.mode === 'render' || input.selected)) {
+  const linear = input.colorPipeline === 'linear-f32';
+  const glDeclared = GLSL_TRANSITION_TYPES.has(input.type) || (linear && input.type === 'cross-dissolve');
+  if (glDeclared && input.texturable && input.hasShader && (linear || input.mode === 'render' || input.selected)) {
     return { adapter: 'gl-transition', fidelity: 'exact', fallbackAdapter: 'css-transition' };
   }
   if (!glDeclared) {

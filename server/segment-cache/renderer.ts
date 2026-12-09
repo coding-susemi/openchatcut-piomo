@@ -14,6 +14,9 @@ export type SegmentSpec = (VideoGrid | AudioGrid) & {
   height: number;
 };
 const digest = /^[0-9a-f]{64}$/;
+// MP4s minted before the float compositor already used the name 'linear-f32'.
+// Validate the producer namespace in the artifact itself, not just its path.
+export const pictureNamespace = (s: SegmentSpec) => `occ-picture-v2:${s.colorPipeline}`;
 export async function validateSpec(s: SegmentSpec) {
   const video = s.kind === 'video';
   if ((!video && s.kind !== 'audio') || !digest.test(s.cacheKey) || !digest.test(s.contentHash)
@@ -32,7 +35,8 @@ export async function renderSegment(s: SegmentSpec, input: string, part: string,
   if (!Number.isSafeInteger(skipSamples) || skipSamples < 0) throw Error('invalid sample offset');
   const video = s.kind === 'video';
   const args = video
-    ? ['-map', '0:v:0', '-an', '-c:v', 'copy', '-movflags', '+faststart', '-f', 'mp4']
+    ? ['-map', '0:v:0', '-an', '-c:v', 'copy', '-metadata', `comment=${pictureNamespace(s)}`,
+      '-movflags', '+faststart', '-f', 'mp4']
     : ['-map', '0:a:0', '-af', `atrim=start_sample=${skipSamples}:end_sample=${skipSamples + s.outputSampleCount}`,
       '-c:a', 'pcm_s16le', '-ar', '48000', '-f', 'wav'];
   await runPreviewProcess(ffmpegBin(), ['-nostdin', '-v', 'error', '-xerror', '-protocol_whitelist', 'file',
@@ -42,14 +46,14 @@ export async function renderSegment(s: SegmentSpec, input: string, part: string,
 /** Counting decoded frames (not just the moov header) rejects a truncated mdat. */
 export async function probeSegment(s: SegmentSpec, file: string, signal: AbortSignal) {
   const { stdout, stderr } = await runPreviewProcess(ffprobeBin(), ['-v', 'error', '-count_frames',
-    '-show_entries', 'stream=codec_name,width,height,avg_frame_rate,nb_read_frames,sample_rate,duration_ts,time_base',
+    '-show_entries', 'stream=codec_name,width,height,avg_frame_rate,nb_read_frames,sample_rate,duration_ts,time_base:format_tags=comment',
     '-of', 'json', file], signal, 120_000);
-  const { streams } = JSON.parse(stdout);
+  const { streams, format } = JSON.parse(stdout);
   const t = streams?.[0];
   if (stderr.trim() || streams?.length !== 1 || !t) return false;
   if (s.kind === 'audio') return t.codec_name === 'pcm_s16le' && t.sample_rate === '48000'
     && t.time_base === '1/48000' && Number(t.duration_ts) === s.outputSampleCount;
   const [num, den] = String(t.avg_frame_rate).split('/').map(Number);
-  return t.codec_name === 'h264' && t.width === s.width && t.height === s.height
+  return format?.tags?.comment === pictureNamespace(s) && t.codec_name === 'h264' && t.width === s.width && t.height === s.height
     && Number(t.nb_read_frames) === s.outputFrameCount && Math.abs(num / den - s.fps) < 0.01;
 }

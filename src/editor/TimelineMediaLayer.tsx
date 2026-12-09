@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCapturedFrame } from '../gl/capturedFrame';
+import type { ColorPipeline } from '../gl/colorPipeline';
 import { cancelRender, continueRender, delayRender, useBufferState } from 'remotion';
 import { chunkSample, tickAudioOutput, tickPcmSource, type TickAudioOutput } from './tickAudioOutput';
 import { framePositionToTick, frameRateFromFps, toTickString } from './ticks';
@@ -37,6 +39,28 @@ function RuntimeAudio({ browserRenderer, ...props }: BrowserAudioProps & { brows
   return browserRenderer
     ? <BrowserAudio {...props} />
     : <ServerAudio {...props} preservePitch />;
+}
+
+export function LinearRasterSource({ item, sources, trimBefore }: {
+  item: TimelineItem; sources: Map<string, () => CanvasImageSource | null>; trimBefore?: number;
+}) {
+  const frame = useCurrentFrame(), { fps } = useVideoConfig();
+  const decoder = useRuntimeVideoDecoder();
+  const { capturedRef, onVideoFrame } = useCapturedFrame(frame);
+  const img = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    sources.set(item.id, () => item.kind === 'video'
+      ? capturedRef.current?.frame === frame ? capturedRef.current.canvas : null
+      : img.current?.naturalWidth ? img.current : null);
+    return () => { sources.delete(item.id); };
+  }, [sources, item, frame, capturedRef]);
+  const trim = trimBefore ?? sourceFrameAt(item, 0), speed = item.playbackRate ?? 1;
+  return <AbsoluteFill style={{ opacity: 0, pointerEvents: 'none' }}>
+    {item.kind !== 'video' ? <Img ref={img} src={item.src!} /> : decoder === 'offthread'
+      ? <OffthreadVideo src={item.src!} muted playbackRate={speed} trimBefore={offthreadTrimBefore(trim, fps)}
+          transparent={offthreadVideoTransparent(item.src!)} onVideoFrame={onVideoFrame} />
+      : <BrowserVideo src={item.src!} muted playbackRate={speed} trimBefore={trim} headless onVideoFrame={onVideoFrame} />}
+  </AbsoluteFill>;
 }
 
 function RuntimeVideo({ browserRenderer, style, ...props }: RuntimeVideoProps) {
@@ -302,7 +326,8 @@ export function SharedVideoVisualGroup({ group, fit, canvasW, canvasH, premountF
   );
 }
 
-export function BackgroundFillLayer({ item, frameOffset, canvasW, canvasH, browserRenderer }: {
+export function BackgroundFillLayer({ item, frameOffset, canvasW, canvasH, browserRenderer, colorPipeline }: {
+  colorPipeline?: ColorPipeline;
   item: TimelineItem;
   frameOffset: number;
   canvasW: number;
@@ -325,7 +350,7 @@ export function BackgroundFillLayer({ item, frameOffset, canvasW, canvasH, brows
     <AbsoluteFill aria-hidden style={{ opacity, overflow: 'hidden', pointerEvents: 'none' }}>
       {effect
         ? <AbsoluteFill style={style}>
-            <ClipFx item={item} fit="cover" width={canvasW} height={canvasH} frameOffset={frameOffset} />
+            <ClipFx item={item} colorPipeline={colorPipeline} fit="cover" width={canvasW} height={canvasH} frameOffset={frameOffset} />
           </AbsoluteFill>
         : item.kind === 'image'
           ? <Img src={item.src!} style={style} />
@@ -336,6 +361,7 @@ export function BackgroundFillLayer({ item, frameOffset, canvasW, canvasH, brows
 }
 
 interface MediaFillProps {
+  colorPipeline?: ColorPipeline;
   item: TimelineItem;
   frameOffset: number;
   fit: AspectFit;
@@ -347,13 +373,13 @@ interface MediaFillProps {
 }
 
 /** Picture only. Audio has its own tick schedule even when pictures share a decoder. */
-export function MediaFill({ item, frameOffset, fit, canvasW, canvasH, borderRadius, browserRenderer, onPreviewStatus }: MediaFillProps) {
+export function MediaFill({ item, frameOffset, fit, canvasW, canvasH, borderRadius, browserRenderer, onPreviewStatus, colorPipeline }: MediaFillProps) {
   const adapter = selectEffectPreviewAdapter({ declared: !!firstGlEffect(item), texturable: item.kind === 'video' || item.kind === 'image' });
   const rect = visibleVisualFrameRect({ width: canvasW, height: canvasH }, { width: item.width ?? canvasW, height: item.height ?? canvasH }, fit);
   const style: CSSProperties = { width: '100%', height: '100%', objectFit: objectFitInsideVisualFrame(fit) };
   return <VisualClipSurface item={item} fit={fit} canvasW={canvasW} canvasH={canvasH} borderRadius={borderRadius}>
     {adapter.adapter === 'gl-effect'
-      ? <ClipFx item={item} fit={fit === 'contain' ? 'cover' : fit} width={Math.max(1, Math.round(rect.width))}
+      ? <ClipFx item={item} colorPipeline={colorPipeline} fit={fit === 'contain' ? 'cover' : fit} width={Math.max(1, Math.round(rect.width))}
           height={Math.max(1, Math.round(rect.height))} frameOffset={frameOffset} onPreviewStatus={onPreviewStatus} />
       : item.kind !== 'video' ? <Img src={item.src!} style={style} />
       : <RuntimeVideo browserRenderer={browserRenderer} src={item.src!} trimBefore={sourceFrameAt(item, frameOffset)}

@@ -9,6 +9,7 @@ import { glPreviewFailureReason } from './previewAdapter';
 import type { SelectedPreviewFallbackReason, SelectedPreviewStatusListener } from './previewAdapter';
 import { GLSL_TRANSITIONS } from './transitions';
 import { glEffects } from './clipEffects';
+import type { ColorPipeline } from './colorPipeline';
 import { sourceSize, useCapturedFrame, type CapturedFrame } from './capturedFrame';
 import type { AspectFit, GlslTransitionType, TimelineItem, TransitionDirection } from '../editor/types';
 import { backgroundFillAppearanceFor, backgroundFillFilter } from '../editor/backgroundFill';
@@ -30,6 +31,7 @@ import { offthreadTrimBefore, offthreadVideoTransparent, useRuntimeVideoDecoder,
 // ten-minute frame budget expired. Only the Player keeps live <video> elements.
 
 interface GlTransitionProps {
+  colorPipeline?: ColorPipeline;
   type: GlslTransitionType | 'custom-shader';
   direction: TransitionDirection;
   /** type='custom-shader': the submit_shader-generated two-input GLSL (from the item) + its
@@ -128,7 +130,7 @@ function MediaSource({ item, trim, fit, elRef, decoder, onVideoFrame }: {
   return <Video ref={elRef as React.MutableRefObject<HTMLVideoElement | null>} src={item.src!} trimBefore={trim} playbackRate={item.playbackRate ?? 1} muted style={style} />;
 }
 
-export function GlTransition({ type, direction, L, windowStart, outgoing, incoming, trimOut, trimIn, width, height, fit, outgoingBackgroundFill = false, incomingBackgroundFill = false, customFrag, customUniforms, previewTargetId, onPreviewStatus, onReadyChange }: GlTransitionProps) {
+export function GlTransition({ type, direction, L, windowStart, outgoing, incoming, trimOut, trimIn, width, height, fit, outgoingBackgroundFill = false, incomingBackgroundFill = false, customFrag, customUniforms, previewTargetId, onPreviewStatus, onReadyChange, colorPipeline = 'srgb-legacy' }: GlTransitionProps) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const rendering = getRemotionEnvironment().isRendering;
@@ -260,7 +262,7 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
         return;
       }
       try {
-        const runtime = ensureRuntimeSlot(runtimeRef, () => createGlRuntime(canvas));
+        const runtime = ensureRuntimeSlot(runtimeRef, () => createGlRuntime(canvas, { colorPipeline }));
         const outgoingContext = staging.out.getContext('2d');
         const incomingContext = staging.in.getContext('2d');
         if (!outgoingContext || !incomingContext) throw new Error('2d context unavailable');
@@ -273,7 +275,7 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
           fit,
           outgoing,
           outgoingBackgroundFill,
-          outgoingOpacity,
+          colorPipeline === 'linear-f32' ? 1 : outgoingOpacity,
         );
         drawMediaFrame(
           incomingContext,
@@ -281,7 +283,7 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
           fit,
           incoming,
           incomingBackgroundFill,
-          incomingOpacity,
+          colorPipeline === 'linear-f32' ? 1 : incomingOpacity,
         );
         const transitionFrame = buildTransitionShaderFrame(def, {
           sequenceFrame: frame,
@@ -336,12 +338,12 @@ export function GlTransition({ type, direction, L, windowStart, outgoing, incomi
   }, [
     definitionKey, def, direction, fit, fps, frame, height, incoming, incomingBackgroundFill, inCapturedRef,
     incomingEffects, L, onPreviewStatus, onReadyChange, outCapturedRef, outgoing, outgoingBackgroundFill, outgoingEffects,
-    previewTargetId, rendering, staging, type, width, windowStart,
+    previewTargetId, rendering, staging, type, width, windowStart, colorPipeline,
   ]);
 
   useEffect(() => () => {
     disposeRuntimeSlot(runtimeRef);
-  }, [width, height, def?.frag]);
+  }, [width, height, def?.frag, colorPipeline]);
 
   return (
     <AbsoluteFill>

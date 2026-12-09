@@ -22,6 +22,8 @@ import type { CopilotAgentStatus } from '../../../shared/copilot-agent';
 import type { ClaudeCodeAgentStatus } from '../../../shared/claude-code-agent';
 import type { PiomoAgentStatus } from '../../../shared/piomo-agent';
 import { SettingsVersionControl } from './SettingsVersionControl';
+import { ProjectColorSetting } from './ProjectColorSetting';
+import type { EditorCommands } from '../../editor/storeCommands';
 import { withoutUnreadyGflowRoutes, type GflowStatus } from './settingsGflowVendor';
 import {
   CURRENT_APP_VERSION,
@@ -229,7 +231,9 @@ function applySavedToAgent(next: KeyStatusResponse): void {
 }
 
 
-export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void; initialVendor?: string }) {
+export function SettingsDialog({ onClose, initialVendor, projectCommands }: {
+  onClose: () => void; initialVendor?: string; projectCommands?: EditorCommands;
+}) {
   const t = useT();
   useEffect(() => { promoteAgentBackendProbes(); }, []);
   const updateState = useSyncExternalStore(
@@ -297,6 +301,7 @@ export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void
             <b style={{ fontSize: 14 }}>{t('设置 · API 密钥')}</b>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {projectCommands && <ProjectColorSetting commands={projectCommands} />}
             <SettingsVersionControl
               versionLabel={t('当前版本号：{version}', { version: formatDisplayVersion(CURRENT_APP_VERSION) })}
               actionLabel={updateAction.label}

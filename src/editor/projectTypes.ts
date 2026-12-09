@@ -2,12 +2,15 @@ import type { CURRENT_PROJECT_VERSION, PROJECT_TIMEBASE } from '../../shared/pro
 import type { DesignStyle } from './designTypes.js';
 import type { MediaAsset, MediaFolder } from './mediaTypes.js';
 import type { Timeline } from './timelineTypes.js';
+import type { ColorPipeline } from '../gl/colorPipeline.js';
 
 /** a project = shared media + ordered timelines + which one is active
  * (manage_timelines). `version` makes persisted-document migrations explicit. */
 export interface ProjectDoc {
   version: typeof CURRENT_PROJECT_VERSION;
   timebase?: typeof PROJECT_TIMEBASE;
+  /** Absent in older documents; their authored pictures use legacy sRGB. */
+  colorPipeline?: ColorPipeline;
   /** project-wide media pool, shared by every timeline */
   assets: MediaAsset[];
   mediaFolders: MediaFolder[];

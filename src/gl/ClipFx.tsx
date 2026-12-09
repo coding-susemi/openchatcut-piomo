@@ -11,6 +11,7 @@ import type { AspectFit, TimelineItem } from '../editor/types';
 import { sourceFrameAt } from '../editor/sourceLimit';
 import { offthreadTrimBefore, offthreadVideoTransparent, useRuntimeVideoDecoder } from '../editor/serverVideoDecoder';
 import { glEffects } from './clipEffects';
+import type { ColorPipeline } from './colorPipeline';
 
 // One video/image clip rendered through a builtin:fx-* single-input WebGL pass.
 // Mounts a hidden, frame-synced media
@@ -21,6 +22,7 @@ import { glEffects } from './clipEffects';
 // into one ordered pass graph, preserving the clip's effects[] order.
 
 interface ClipFxProps {
+  colorPipeline?: ColorPipeline;
   item: TimelineItem;
   fit: AspectFit;
   width: number;
@@ -62,7 +64,7 @@ function drawFit(ctx: CanvasRenderingContext2D, source: CanvasImageSource, fit: 
   ctx.drawImage(source, (W - dw) / 2, (H - dh) / 2, dw, dh);
 }
 
-export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewStatus }: ClipFxProps) {
+export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewStatus, colorPipeline = 'srgb-legacy' }: ClipFxProps) {
   const frame = useCurrentFrame() + frameOffset;
   const { fps } = useVideoConfig();
   const isRendering = getRemotionEnvironment().isRendering;
@@ -184,7 +186,7 @@ export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewSta
       if (!mediaReady) { reportWaiting(); raf = requestAnimationFrame(tick); return; }
       if (active.some(({ def }) => def.cube && !cubeSettled(def.cube))) { reportWaiting(); raf = requestAnimationFrame(tick); return; }
       try {
-        const runtime = ensureRuntimeSlot(runtimeRef, () => createGlRuntime(canvas));
+        const runtime = ensureRuntimeSlot(runtimeRef, () => createGlRuntime(canvas, { colorPipeline }));
         const ctx = staging.getContext('2d');
         if (!ctx) throw new Error('2d context unavailable');
         if (!decodedVideo && imageRef.current) drawFit(ctx, imageRef.current, fit);
@@ -214,11 +216,11 @@ export function ClipFx({ item, fit, width, height, frameOffset = 0, onPreviewSta
     };
     tick();
     return () => { cancelAnimationFrame(raf); finish(); };
-  }, [active, definitionKey, fit, staging, item.id, item.kind, frame, fps, isRendering, renderKey, onPreviewStatus]);
+  }, [active, definitionKey, fit, staging, item.id, item.kind, frame, fps, isRendering, renderKey, onPreviewStatus, colorPipeline]);
 
   useEffect(() => () => {
     disposeRuntimeSlot(runtimeRef);
-  }, [width, height, definitionKey]);
+  }, [width, height, definitionKey, colorPipeline]);
 
   // Once any GL frame has been drawn, keep the canvas visible across seeks:
   // falling back to the raw source layer would flash the UNFILTERED frame for

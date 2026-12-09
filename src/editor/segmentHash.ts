@@ -10,8 +10,8 @@ import {
 } from './ticks.js';
 
 export type SegmentKind = 'audio' | 'video';
-export type SegmentColorPipeline = 'srgb-legacy' | 'linear-f32';
-export type SegmentProject = ProjectDoc & { colorPipeline?: SegmentColorPipeline };
+export type SegmentColorPipeline = NonNullable<ProjectDoc['colorPipeline']>;
+export type SegmentProject = ProjectDoc;
 export interface SegmentOptions {
   timelineId?: string;
   previewAdapter?: PreviewAdapterMode;
@@ -110,7 +110,7 @@ export interface RelativeLayer {
 }
 export function contentHash(settings: object, duration: bigint, layers: RelativeLayer[]): Promise<string | null> {
   return layers.some(l => l.hash === null) ? Promise.resolve(null)
-    : sha256Jcs(['occ-segment-v1', settings, String(duration), layers]);
+    : sha256Jcs(['occ-segment-v2', settings, String(duration), layers]);
 }
 
 export type IndexRange = readonly [number, number]; // half open

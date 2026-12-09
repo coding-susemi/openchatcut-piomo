@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { effectiveColorPipeline, projectColorPipeline } from '../gl/colorPipeline';
 import { buildTimelineSegments, displayOwnerAt, type TimelineSegments, type SegmentProject,
   type AudioSegment, type VideoSegment } from '../editor/segmentModel';
 import { videoGrid } from '../editor/segmentHash';
@@ -12,6 +13,7 @@ import type { SegmentSpec } from '../../server/segment-cache/renderer';
 
 type Segment = VideoSegment | AudioSegment;
 export interface SegmentSnapshot {
+  /** Render projection with the effective pipeline, never a mutated authored document. */
   project: SegmentProject;
   timelineId: string;
   model: TimelineSegments;
@@ -44,6 +46,11 @@ export function specFor(seg: Segment, project: SegmentProject, t: Timeline): Seg
 }
 
 async function prepare(seg: Segment, project: SegmentProject, t: Timeline, duration: number, signal: AbortSignal) {
+  const requireLinear = () => {
+    signal.throwIfAborted();
+    if (effectiveColorPipeline(projectColorPipeline(project)) !== 'linear-f32') throw Error('legacy preview stays live');
+  };
+  requireLinear();
   const spec = specFor(seg, project, t);
   const url = '/api/segment-preview?' + new URLSearchParams({ spec: JSON.stringify(spec) });
   const hit = await fetch(url, { method: 'HEAD', signal, cache: 'no-store' });
@@ -56,6 +63,7 @@ async function prepare(seg: Segment, project: SegmentProject, t: Timeline, durat
   // Limit foreground work/memory; large unbroken clips remain live.
   if (end > duration || end - from > t.fps * 60) throw Error('segment exceeds preview window');
   const save = async (blob: Blob, skip: number) => {
+    requireLinear();
     const saved = await fetch(`${url}&skip=${skip}`, { method: 'POST', body: blob, signal });
     if (!saved.ok) throw Error('segment not published');
     return url;
@@ -104,7 +112,12 @@ async function prepare(seg: Segment, project: SegmentProject, t: Timeline, durat
   return save(blob, skip);
 }
 
-export function useSegmentPreview(project: SegmentProject, timelineId: string, duration: number) {
+export function useSegmentPreview(authored: SegmentProject, timelineId: string, duration: number) {
+  const effective = effectiveColorPipeline(projectColorPipeline(authored));
+  // Hash, read, render, and publish from one projection. A fallback renderer
+  // must neither consume a linear picture nor produce one under a linear key.
+  const project = useMemo(() => (authored.colorPipeline ?? 'srgb-legacy') === effective
+    ? authored : { ...authored, colorPipeline: effective }, [authored, effective]);
   const [result, setResult] = useState<SegmentSnapshot | null>(null);
   useEffect(() => {
     const abort = new AbortController();

@@ -18,7 +18,8 @@ import { previewTransitionType } from './transitionPreview';
 import { TimelineReadinessGate } from './TimelineReadinessGate';
 import { timelineReadinessKey } from './timelineReadinessKey';
 import { isBackgroundFillActive } from './backgroundFill';
-import { ClipWrapper } from './TimelineClipWrapper';
+import { ClipWrapper, LinearRasterStack, type LinearRasterRun } from './TimelineClipWrapper';
+import { effectiveColorPipeline, projectColorPipeline } from '../gl/colorPipeline';
 import { GlTransitionVisibility } from './GlTransitionVisibility';
 import { updateReadyGlWindows } from './glTransitionVisibilityState';
 import { AudioClip, BackgroundFillLayer, ContinuousVideoAudio, MediaFill, SharedVideoVisualGroup, VisualClipSurface } from './TimelineMediaLayer';
@@ -85,6 +86,7 @@ function NestedSequenceLayer({ item, project, parentWidth, parentHeight, fit, fr
 
 
 function TimelineContent({ state, project, transparent, browserRenderer = false, selectedItemId, onSelectedPreviewStatus, sequenceLimits, forceMuted = false }: TimelineCompositionProps) {
+  const colorPipeline = effectiveColorPipeline(projectColorPipeline(project));
   const [readyGlWindows, setReadyGlWindows] = useState<Set<string>>(() => new Set());
   const setGlWindowReady = useCallback((key: string, ready: boolean) => {
     setReadyGlWindows((current) => updateReadyGlWindows(current, key, ready));
@@ -170,6 +172,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
     extendAfter.set(t.outgoingItemId, t.durationInFrames - half);
     const selected = environment.isPlayer && t.incomingItemId === selectedItemId;
     const adapter = selectTransitionPreviewAdapter({
+      colorPipeline,
       mode: environment.isPlayer ? 'player' : 'render',
       selected,
       type: t.type,
@@ -233,7 +236,8 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
   // group (audio already shares via ContinuousVideoAudio). Any per-clip
   // rendering concern (GL effects, background fill, transitions, denoise)
   // keeps the clip on its own element.
-  const sharedVisualGroups = legacyVisualVideoGroups(ordered, state.transitions).flatMap((group) => {
+  const visualGroups = colorPipeline === 'linear-f32' ? videoAudioGroups : legacyVisualVideoGroups(ordered, state.transitions);
+  const sharedVisualGroups = visualGroups.flatMap((group) => {
     // Split each audio-continuous group into shareable runs: a clip with GL
     // effects/transitions/animations keeps its own element and breaks the run.
     const runs: TimelineItem[][] = [];
@@ -257,6 +261,30 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
     return runs.filter((run) => run.length > 1);
   });
   const sharedVisualIds = new Set(sharedVisualGroups.flatMap((group) => group.map((item) => item.id)));
+  const stacks = new Map<string, LinearRasterRun[]>();
+  const stacked = new Set<string>();
+  const inStackWindows = new Set<string>();
+  if (colorPipeline === 'linear-f32') {
+    const byFirst = new Map(sharedVisualGroups.map(group => [group[0].id, group]));
+    const eligibleWindows = glWindows.filter(w => w.outgoing.track === w.incoming.track
+      && !isBackgroundFillActive(state, w.outgoing) && !isBackgroundFillActive(state, w.incoming)
+      && Math.abs(ordered.indexOf(w.outgoing) - ordered.indexOf(w.incoming)) === 1);
+    const allowed = new Set(eligibleWindows.map(w => w.key));
+    const unhandled = new Set(visualTransitions.filter(t => !allowed.has(t.id))
+      .flatMap(t => [t.outgoingItemId, t.incomingItemId]));
+    let stack: LinearRasterRun[] | undefined;
+    for (const item of ordered) {
+      const group = byFirst.get(item.id);
+      if (!group && sharedVisualIds.has(item.id)) continue;
+      if (!['solid', 'image', 'video', 'svg', 'gif'].includes(item.kind) || unhandled.has(item.id)
+        || eligibleWindows.some(w => (w.incoming === item && unhandled.has(w.outgoing.id))
+          || (w.outgoing === item && unhandled.has(w.incoming.id)))) { stack = undefined; continue; }
+      if (!stack) { stack = []; stacks.set(item.id, stack); }
+      stack.push(group ?? [item]);
+      stacked.add(item.id);
+    }
+    for (const w of eligibleWindows) if (stacked.has(w.incoming.id) && stacked.has(w.outgoing.id)) inStackWindows.add(w.key);
+  }
 
   return (
     <AbsoluteFill style={{ background: transparent ? undefined : GRID }}>
@@ -267,7 +295,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
           listener={onSelectedPreviewStatus}
         />
       ))}
-      {sharedVisualGroups.map((group) => (
+      {sharedVisualGroups.filter(group => !stacked.has(group[0].id)).map((group) => (
         <SharedVideoVisualGroup
           key={`sv:${group[0]!.id}`}
           group={group}
@@ -279,6 +307,10 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
         />
       ))}
       {ordered.map((item) => {
+        const stack = stacks.get(item.id);
+        if (stack) return <LinearRasterStack key={item.id} runs={stack} fit={fit} state={state}
+          windows={glWindows.filter(w => inStackWindows.has(w.key))} />;
+        if (stacked.has(item.id)) return null;
         if (sharedVisualIds.has(item.id)) return null;
         const eb = extendBefore.get(item.id) ?? 0;
         const ea = extendAfter.get(item.id) ?? 0;
@@ -301,7 +333,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
               ? <TextLayer item={item} canvasW={state.width} canvasH={state.height} fit={fit} />
               : item.kind === 'solid'
               ? <SolidLayer item={item} canvasW={state.width} canvasH={state.height} borderRadius={borderRadius} />
-              : <MediaFill item={item} frameOffset={-eb} fit={fillBackground ? 'contain' : fit}
+              : <MediaFill colorPipeline={colorPipeline} item={item} frameOffset={-eb} fit={fillBackground ? 'contain' : fit}
                   canvasW={state.width} canvasH={state.height}
                   borderRadius={borderRadius} browserRenderer={browserRenderer}
                   onPreviewStatus={environment.isPlayer && item.id === selectedItemId && !selectedEffectStaticStatus
@@ -310,7 +342,7 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
         );
         const content = (
           <>
-            {fillBackground && <BackgroundFillLayer item={item} frameOffset={-eb} canvasW={state.width}
+            {fillBackground && <BackgroundFillLayer colorPipeline={colorPipeline} item={item} frameOffset={-eb} canvasW={state.width}
               canvasH={state.height} browserRenderer={browserRenderer} />}
             {foreground}
           </>
@@ -327,9 +359,10 @@ function TimelineContent({ state, project, transparent, browserRenderer = false,
         );
       })}
       {/* GLSL transition windows: painted over both clips, beneath captions */}
-      {glWindows.map((w) => (
+      {glWindows.filter(w => !inStackWindows.has(w.key)).map((w) => (
         <Sequence key={w.key} from={w.from} durationInFrames={w.L} premountFor={premountFrames} name={`tr:${w.type}`}>
           <GlTransition
+            colorPipeline={colorPipeline}
             type={w.type} direction={w.direction} L={w.L} windowStart={w.from}
             outgoing={w.outgoing} incoming={w.incoming} trimOut={w.trimOut} trimIn={w.trimIn}
             width={state.width} height={state.height} fit={fit}
