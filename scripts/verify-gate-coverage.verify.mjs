@@ -104,6 +104,7 @@ const sourceFiles = [...new Set(execFileSync('git', [
 ], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean))].filter((file) => (
   /\.(?:tsx|mts|cjs|mjs|ts|js)$/.test(file)
   && !/\.(?:verify|check|test|spec)(?:[.-])|\.d\.ts$/.test(file)
+  && !file.startsWith('.omo/')
   && !dataModules.has(file)
   && existsSync(join(root, file))
 ));

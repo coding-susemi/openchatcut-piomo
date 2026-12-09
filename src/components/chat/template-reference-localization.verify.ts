@@ -3,7 +3,7 @@ import { createElement, createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { ensureLocaleDict, setLocale, tData } from '../../i18n/locale.ts';
-import { TEMPLATES } from '../../editor/initial.ts';
+import { TEMPLATES } from '../../editor/templateCatalog.ts';
 import type { RefItem } from './ChatComposer.tsx';
 
 setLocale('zh');

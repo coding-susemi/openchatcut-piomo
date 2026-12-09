@@ -7,6 +7,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { parseSkillFrontmatter } from './skill-frontmatter';
+import metadata from './plugin-skills-metadata.json';
 
 const SKILLS_DIR = dirname(fileURLToPath(import.meta.url));  // check 与技能内容同目录
 const EXPECTED = [
@@ -26,15 +27,39 @@ const slugs = readdirSync(SKILLS_DIR).filter((d) => statSync(join(SKILLS_DIR, d)
 assert.deepStrictEqual(slugs, [...EXPECTED].sort(), '内置技能全部在册,无多无少');
 
 // Each SKILL.md parses to name(=slug) + non-empty description + substantive verbatim body.
+function supportFiles(slug: string): string[] {
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) {
+        walk(path);
+        continue;
+      }
+      const rel = path.slice(join(SKILLS_DIR, slug).length + 1).replace(/\\/g, '/');
+      if (rel !== 'SKILL.md') files.push(rel);
+    }
+  };
+  walk(join(SKILLS_DIR, slug));
+  return files.sort();
+}
+
+const expectedMetadata = [];
 for (const slug of slugs) {
   const raw = readFileSync(join(SKILLS_DIR, slug, 'SKILL.md'), 'utf8');
   const { name, description, body } = parseSkillFrontmatter(raw);
+  expectedMetadata.push({ slug, name, description, files: supportFiles(slug) });
   assert.strictEqual(name, slug, `${slug}: frontmatter name 应等于 slug`);
   assert.ok(description.length > 20, `${slug}: description 解析非空`);
   assert.ok(body.trim().length > 100, `${slug}: SKILL.md 正文有实质内容`);
   // Verbatim: the parsed body is a suffix of the original bytes (nothing rewritten).
   assert.ok(raw.endsWith(body), `${slug}: 正文是原文件的逐字后缀（未改写）`);
 }
+assert.deepStrictEqual(
+  metadata,
+  expectedMetadata,
+  'plugin-skills-metadata.json is stale; run npx tsx scripts/generate-skill-metadata.ts',
+);
 
 // Parser handles all three source description shapes.
 const plain = parseSkillFrontmatter('---\nname: a\ndescription: Use when X.\n---\nBODY');

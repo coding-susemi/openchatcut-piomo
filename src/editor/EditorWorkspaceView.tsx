@@ -69,6 +69,7 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
   return (
     <div
       className="cc-editor-shell"
+      data-cc-surface="editor"
       style={{
         gridTemplateColumns: props.gridTemplateColumns,
         gridTemplateRows: props.gridTemplateRows,

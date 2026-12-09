@@ -24,6 +24,20 @@ import type { UpdateGenerationJob } from './generation-jobs.ts';
 
 // @ts-expect-error — plain .mjs render pipeline has no .d.ts
 import * as remotionRender from '../../remotion/render.mjs';
+// @ts-expect-error — plain .mjs render pipeline has no .d.ts
+import { setRenderRuntimeReadiness as setServeRuntimeReadiness } from '../../remotion/serve-bundle.mjs';
+
+let renderRuntimeReadiness: (() => Promise<void>) | null = null;
+
+/** Injected by the embedded server before it listens; every render path awaits it. */
+export function setRenderRuntimeReadiness(readiness: (() => Promise<void>) | null): void {
+  renderRuntimeReadiness = readiness;
+  setServeRuntimeReadiness(readiness);
+}
+
+async function awaitRenderRuntime(): Promise<void> {
+  if (renderRuntimeReadiness) await renderRuntimeReadiness();
+}
 
 export const {
   currentRenderConcurrency,
@@ -47,6 +61,7 @@ export async function cleanupExportOutputs(paths: Array<string | null>): Promise
 }
 
 export async function h264RenderOptions(codec: string) {
+  await awaitRenderRuntime();
   return codec === 'h264'
     ? resolveH264RenderOptions(ffmpegBin(), remotionHardwareFfmpegPath())
     : {};
@@ -126,6 +141,7 @@ export async function renderExportPlan(
 }
 
 export async function exportCapabilities() {
+  await awaitRenderRuntime();
   const { h264Profile } = await resolveH264RenderOptions(ffmpegBin(), remotionHardwareFfmpegPath());
   return { h264: h264Profile, renderConcurrency: currentRenderConcurrency() };
 }

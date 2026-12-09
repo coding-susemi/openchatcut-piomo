@@ -26,12 +26,9 @@ export async function serverToolCatalogForGeneration(
   const cloned = structuredClone(schemas);
   const loadSkill = cloned.find((schema) => schema.name === 'load_skill');
   if (!loadSkill) return [...cloned];
-  if (!loadSkill.description?.endsWith('Bundled skills: .')) {
-    throw new Error('load_skill schema description format changed.');
-  }
-  loadSkill.description = loadSkill.description.replace(
-    'Bundled skills: .',
-    `Bundled skills: ${(await bundledSkillIds()).join(', ')}.`,
-  );
+  const marker = 'Bundled skills: ';
+  const markerIndex = loadSkill.description?.indexOf(marker) ?? -1;
+  if (markerIndex < 0) throw new Error('load_skill schema description format changed.');
+  loadSkill.description = `${loadSkill.description.slice(0, markerIndex + marker.length)}${(await bundledSkillIds()).join(', ')}.`;
   return [...cloned];
 }

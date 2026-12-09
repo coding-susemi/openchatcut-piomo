@@ -1,6 +1,7 @@
 export { SKILL_TOOL_SCHEMAS, SKILL_TOOL_NAMES } from './schemas/skill-tools';
 import type { AgentContext } from '../context';
 import { CREATIVE_SKILLS, findSkill, setCustomSkills } from '../skills/skills-catalog';
+import { readPluginSkillFile } from '../skills/plugin-skills';
 import { parseSkillFrontmatter } from '../skills/skill-frontmatter';
 import type { SkillDefinition } from '../skills/skill-types';
 import { listCustomSkills, saveCustomSkill, deleteCustomSkill, type CustomSkill } from '../../persist/skillStore';
@@ -66,7 +67,8 @@ async function doGet(args: Args): Promise<unknown> {
   await refresh(); // Allow findSkill to parse custom ids
   const s = findSkill(id);
   if (!s) return { error: `no skill "${id}"` };
-  return { skill: { ...brief(s), body: s.body, builtin: isBuiltin(id) } };
+  const body = s.source === 'builtin' && !s.body ? await readPluginSkillFile(s.slug) ?? '' : s.body;
+  return { skill: { ...brief(s), body, builtin: isBuiltin(id) } };
 }
 
 async function doCreate(args: Args): Promise<unknown> {

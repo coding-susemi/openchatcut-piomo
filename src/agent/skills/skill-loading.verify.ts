@@ -30,6 +30,7 @@ const vite = await createServer({
 try {
   const pluginFiles = await vite.ssrLoadModule('/src/agent/skills/plugin-skills.ts') as {
     PLUGIN_SKILLS: SkillFile[];
+    readPluginSkillFile: (slug: string, file?: string) => Promise<string | undefined>;
   };
   const catalog = await vite.ssrLoadModule('/src/agent/skills/skills-catalog.ts') as {
     CREATIVE_SKILLS: SkillDefinition[];
@@ -49,7 +50,9 @@ try {
   assert.equal(pluginFiles.PLUGIN_SKILLS.length, 30);
   assert.deepEqual(catalog.CREATIVE_SKILLS.map((skill) => skill.slug), expectedCreativeSlugs);
   for (const skill of pluginFiles.PLUGIN_SKILLS) {
-    for (const match of skill.body.matchAll(/\]\((?:\.\/)?([^)\s#?]+\.md)(?:[?#][^)]*)?\)/g)) {
+    const skillBody = await pluginFiles.readPluginSkillFile(skill.slug) ?? '';
+    assert(skillBody.trimStart().startsWith('# '), `${skill.slug}: lazy SKILL.md body loads`);
+    for (const match of skillBody.matchAll(/\]\((?:\.\/)?([^)\s#?]+\.md)(?:[?#][^)]*)?\)/g)) {
       const reference = match[1];
       assert(
         skill.files.includes(reference),
@@ -59,32 +62,34 @@ try {
   }
   for (const skill of catalog.CREATIVE_SKILLS) {
     assert(skill.description.length > 0);
-    assert(skill.body.trimStart().startsWith('# '));
-    const loaded = loader.execPluginSkillTool('load_skill', { name: skill.slug });
+    const skillBody = await pluginFiles.readPluginSkillFile(skill.slug) ?? '';
+    assert(skillBody.trimStart().startsWith('# '));
+    const loaded = await loader.execPluginSkillTool('load_skill', { name: skill.slug });
     assert(loaded && typeof loaded === 'object' && 'contents' in loaded);
     const contents = (loaded as { contents: Record<string, string> }).contents;
-    assert.equal(contents['SKILL.md'], skill.body);
+    assert.equal(contents['SKILL.md'], skillBody);
     assert.deepEqual(Object.keys(contents), ['SKILL.md'], 'initial load returns only the root workflow');
     const prompt = prompts.creativeModePrompt(skill);
     assert.match(prompt, new RegExp(`name="${skill.slug}"`));
-    assert(!prompt.includes(skill.body));
+    assert(!prompt.includes(skillBody));
   }
 
   const withSupport = pluginFiles.PLUGIN_SKILLS.find((skill) => skill.files.length > 0);
   assert(withSupport, 'at least one bundled skill must expose a support file');
-  const initial = loader.execPluginSkillTool('load_skill', { name: withSupport.slug });
+  const withSupportBody = await pluginFiles.readPluginSkillFile(withSupport.slug) ?? '';
+  const initial = await loader.execPluginSkillTool('load_skill', { name: withSupport.slug });
   assert(initial && typeof initial === 'object' && 'contents' in initial && 'omittedFiles' in initial);
   const initialResult = initial as {
     contents: Record<string, string>;
     omittedFiles: string[];
   };
-  assert.equal(initialResult.contents['SKILL.md'], withSupport.body);
+  assert.equal(initialResult.contents['SKILL.md'], withSupportBody);
   assert.deepEqual(
     initialResult.omittedFiles,
     [...withSupport.files].sort(),
     'initial load advertises every support file without injecting its contents',
   );
-  const support = loader.execPluginSkillTool('load_skill', {
+  const support = await loader.execPluginSkillTool('load_skill', {
     name: withSupport.slug,
     file: withSupport.files[0],
     offset: 0,
@@ -149,8 +154,8 @@ try {
     error?: string;
     retry?: string;
   };
-  const load = (args: Record<string, unknown>): LoadResult => (
-    loader.execPluginSkillTool('load_skill', args) as LoadResult
+  const load = async (args: Record<string, unknown>): Promise<LoadResult> => (
+    await loader.execPluginSkillTool('load_skill', args) as LoadResult
   );
   const firstSupport = withSupport.files[0];
 
@@ -231,15 +236,15 @@ try {
     },
   ];
   for (const { label, args, expect } of normalizedCases) {
-    const result = load({ name: withSupport.slug, ...args });
+    const result = await load({ name: withSupport.slug, ...args });
     assert.equal(result.error, undefined, `built-in: ${label} — ${result.error ?? ''}`);
     expect(result);
   }
 
   // Legal calls keep their existing meaning.
-  assert.deepEqual(load({ name: withSupport.slug }).files, ['SKILL.md']);
-  assert.deepEqual(load({ name: withSupport.slug, files: [firstSupport] }).files, [firstSupport]);
-  const legalPage = load({ name: withSupport.slug, file: 'SKILL.md', offset: 0, limit: 4_000 });
+  assert.deepEqual((await load({ name: withSupport.slug })).files, ['SKILL.md']);
+  assert.deepEqual((await load({ name: withSupport.slug, files: [firstSupport] })).files, [firstSupport]);
+  const legalPage = await load({ name: withSupport.slug, file: 'SKILL.md', offset: 0, limit: 4_000 });
   assert.deepEqual(legalPage.files, ['SKILL.md']);
   assert.equal(typeof legalPage.contents?.['SKILL.md'], 'string');
 
@@ -255,7 +260,7 @@ try {
     { name: withSupport.slug, files: 'references/not-an-array.md' },
   ];
   for (const args of rejected) {
-    const result = load(args);
+    const result = await load(args);
     assert(result.error, `expected a rejection for ${JSON.stringify(args)}`);
     assert(
       result.retry?.includes(`load_skill(name="${withSupport.slug}")`),
@@ -279,7 +284,7 @@ try {
   const customPrompt = prompts.creativeModePrompt(custom);
   assert.match(customPrompt, /name="skill_contract_check"/);
   assert(!customPrompt.includes('PRIVATE_SKILL_BODY_SENTINEL'));
-  const customLoaded = loader.execPluginSkillTool('load_skill', { name: custom.id });
+  const customLoaded = await loader.execPluginSkillTool('load_skill', { name: custom.id });
   assert(customLoaded && typeof customLoaded === 'object' && 'contents' in customLoaded);
   assert.equal((customLoaded as { contents: Record<string, string> }).contents['SKILL.md'], custom.body);
 
@@ -327,16 +332,16 @@ try {
       expect: (r: LoadResult) => assert.deepEqual(r.files, ['SKILL.md']),
     },
   ]) {
-    const result = load({ name: customWithFiles.id, ...args });
+    const result = await load({ name: customWithFiles.id, ...args });
     assert.equal(result.error, undefined, `custom: ${label} — ${result.error ?? ''}`);
     expect(result);
   }
   assert.equal(
-    load({ name: customWithFiles.id, files: [customSupport] }).contents?.[customSupport],
+    (await load({ name: customWithFiles.id, files: [customSupport] })).contents?.[customSupport],
     customWithFiles.fileContents?.[customSupport],
     'a normalized custom batch returns the real support-file content',
   );
-  const customRejection = load({ name: customWithFiles.id, file: '../secret.md' });
+  const customRejection = await load({ name: customWithFiles.id, file: '../secret.md' });
   assert(customRejection.error);
   assert(
     customRejection.retry?.includes(`load_skill(name="${customWithFiles.id}")`),

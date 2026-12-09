@@ -6,6 +6,7 @@ import { Icon } from '../icons';
 import { VendorIcon } from './vendorIcons';
 import { applyLiveCaps, applyLiveKeyStatus, applyLiveModels } from '../../agent/capabilities';
 import { applyAgentModelStatus } from '../../agent/model-selection';
+import { promoteAgentBackendProbes } from '../../app/appShell';
 import {
   TRANSCRIPTION_DIARIZATION_KEY,
   TRANSCRIPTION_LANGUAGE_KEY,
@@ -230,6 +231,7 @@ function applySavedToAgent(next: KeyStatusResponse): void {
 
 export function SettingsDialog({ onClose, initialVendor }: { onClose: () => void; initialVendor?: string }) {
   const t = useT();
+  useEffect(() => { promoteAgentBackendProbes(); }, []);
   const updateState = useSyncExternalStore(
     subscribeUpstreamUpdate,
     getUpstreamUpdateState,

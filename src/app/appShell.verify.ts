@@ -162,10 +162,10 @@ try {
     return Response.json({ keys: {}, models: { LLM_PROVIDER: 'openai' } });
   };
   await syncAgentBackends(() => true);
-  assert.equal(claudeCodePaths.includes('/api/claude-code/status'), true,
-    'app launch probes the Claude Code CLI without waiting for Settings to mount');
   assert.equal(await awaitClaudeCodeChoice(), true,
     'a signed-in Claude Code CLI reaches the model picker on launch');
+  assert.equal(claudeCodePaths.includes('/api/claude-code/status'), true,
+    'app launch probes the Claude Code CLI without waiting for Settings to mount');
   const claudeCode = getAgentModelSnapshot().choices.find((choice) => choice.backend === 'claude-code');
   assert.equal(claudeCode?.provider, 'anthropic', 'the launch-discovered entry is the Anthropic provider');
   assert.equal(claudeCode?.model, 'claude-sonnet-5', 'discovered model ids reach the picker verbatim');

@@ -340,25 +340,36 @@ export function buildBoundedSkillResult(
   return loadResult(source, selected, desired, dependencies);
 }
 
-function builtInSource(slug: string): SkillToolSource | undefined {
+async function builtInSource(slug: string): Promise<SkillToolSource | undefined> {
   const skill = PLUGIN_SKILLS.find((candidate) => candidate.slug === slug);
   if (!skill) return undefined;
-  const support = skill.files.flatMap((file) => {
-    const content = readPluginSkillFile(slug, file);
-    return content === undefined ? [] : [[file, content] as const];
-  });
-  return { skill: slug, contents: { 'SKILL.md': skill.body, ...Object.fromEntries(support) } };
+  const [root, support] = await Promise.all([
+    readPluginSkillFile(slug),
+    Promise.all(skill.files.map(async (file) => {
+      const content = await readPluginSkillFile(slug, file);
+      return content === undefined ? null : [file, content] as const;
+    })),
+  ]);
+  return {
+    skill: slug,
+    contents: {
+      'SKILL.md': root ?? '',
+      ...Object.fromEntries(support.filter((entry): entry is readonly [string, string] => entry !== null)),
+    },
+  };
 }
 
-function creativeSource(slug: string): SkillToolSource | undefined {
+async function creativeSource(slug: string): Promise<SkillToolSource | undefined> {
   const skill = allCreativeSkills().find((candidate) => (
     candidate.slug === slug || candidate.id === slug
   ));
   if (!skill) return undefined;
   const existing = skill.fileContents ?? {};
+  let root = existing['SKILL.md'] ?? skill.body;
+  if (!root && skill.source === 'builtin') root = await readPluginSkillFile(skill.slug) ?? '';
   return {
     skill: skill.slug,
-    contents: { ...existing, 'SKILL.md': existing['SKILL.md'] ?? skill.body },
+    contents: { ...existing, 'SKILL.md': root },
     skillDir: `~/.openchatcut/skills/${skill.slug}`,
     custom: true,
   };
@@ -388,16 +399,16 @@ function withRetryHint(
   return JSON.stringify(hinted).length <= resultBudgetChars ? hinted : result;
 }
 
-export function execPluginSkillTool(
+export async function execPluginSkillTool(
   name: string,
   args: Record<string, unknown>,
   _ctx?: AgentContext,
   harness?: HarnessToolExecutionContext,
-): PluginSkillLoadResult {
+): Promise<PluginSkillLoadResult> {
   if (name !== 'load_skill') return { error: `unknown tool ${name}` };
   const slug = typeof args.name === 'string' ? args.name.trim() : '';
   if (!slug) return { error: 'name must be a non-empty skill id.' };
-  const source = builtInSource(slug) ?? creativeSource(slug);
+  const source = (await builtInSource(slug)) ?? (await creativeSource(slug));
   if (!source) {
     const creativeModes = allCreativeSkills()
       .filter((skill) => skill.source === 'custom')

@@ -22,7 +22,7 @@ import { relativeProjectTime, type DashboardModel, type DashboardProps } from '.
 function ModelSetupCard({ onOpen }: { onOpen: () => void }) {
   const t = useT();
   return (
-    <section role="status" style={modelSetupCard}>
+    <section role="status" data-cc-model-setup style={modelSetupCard}>
       <span style={modelSetupIcon}><Icon name="sparkles" size={18} /></span>
       <span style={{ flex: 1, minWidth: 0 }}>
         <strong style={{ display: 'block', color: theme.textStrong, fontSize: 13.5 }}>{t('配置模型后开始使用 Agent')}</strong>
@@ -141,7 +141,7 @@ function ProjectCard({ project, props, model }: { project: ProjectMeta; props: D
   const t = useT();
   return (
     <div style={card}>
-      <button onClick={() => props.onOpen(project.id)} style={thumb} title={t('打开 {name}', { name: project.name })}>
+      <button onClick={() => props.onOpen(project.id)} style={thumb} title={t('打开 {name}', { name: project.name })} data-cc-project-thumb data-cc-project-id={project.id}>
         {model.thumbs[project.id]
           ? <img src={model.thumbs[project.id]} alt="" draggable={false} loading="lazy" decoding="async" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
           : <span style={{ color: theme.borderLight, display: 'inline-flex' }}><Icon name="play" size={26} /></span>}
@@ -177,7 +177,7 @@ function ProjectGrid({ props, model }: { props: DashboardProps; model: Dashboard
 
 export function DashboardContent({ props, model }: { props: DashboardProps; model: DashboardModel }) {
   return (
-    <main style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+    <main data-cc-surface="dashboard" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
       <div style={{ maxWidth: 1120, margin: '0 auto', padding: '28px 24px 80px' }}>
         {model.modelSnapshot.loaded && model.modelSnapshot.choices.length === 0 && <ModelSetupCard onOpen={() => model.setDialog('settings', true)} />}
         <ProjectToolbar projects={props.projects} model={model} />

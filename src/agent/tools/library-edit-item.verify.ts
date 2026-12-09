@@ -9,7 +9,7 @@ import { execEditItemTool } from './edit-item-tools';
 import { execEffectTool } from './effect-tools';
 import { FX_IDS, LUT_IDS } from '../../gl/fx/effects';
 import { TRANSITION_ORDER, ZOOM_SHAPE_ORDER } from '../../editor/types';
-import { TEMPLATES } from '../../editor/initial';
+import { TEMPLATES } from '../../editor/templateCatalog';
 import { SOUND_EFFECTS } from '../../audio/soundLibrary';
 import { CURRENT_PROJECT_VERSION } from '../../../shared/project-version';
 

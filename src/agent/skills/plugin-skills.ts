@@ -4,48 +4,68 @@
 // Architecture:
 // progressive disclosure. A deterministic, bounded index sits in the system
 // prompt when tools are available; full SKILL.md bodies load through load_skill.
+// The eager catalog is metadata only (plugin-skills-metadata.json); bodies and
+// support files stay behind the lazy ?raw glob so the editor chunk stays small.
+import metadata from './plugin-skills-metadata.json';
 import { parseSkillFrontmatter, type SkillFront } from './skill-frontmatter';
 
-// Vite raw-imports every file under skills/ (SKILL.md + references/examples/scripts).
-const RAW = (typeof import.meta.env === 'undefined'
+type RawSkillModule = string | { default?: string };
+
+const LAZY_RAW = (typeof import.meta.env === 'undefined'
   ? {}
   : import.meta.glob('./*/**/*', {
       query: '?raw',
       import: 'default',
-      eager: true,
-    })) as Record<string, string>;
+    })) as Record<string, () => Promise<RawSkillModule>>;
 
 export interface SkillFile extends SkillFront {
   slug: string;
   files: string[];
 }
 
-const slugOf = (path: string): string => path.replace(/^\.\//, '').split('/')[0];
+interface PluginSkillMetadata {
+  readonly slug: string;
+  readonly name: string;
+  readonly description: string;
+  readonly files: readonly string[];
+}
+
 const compareSlug = (a: { readonly slug: string }, b: { readonly slug: string }): number => (
   a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0
 );
 
-export const PLUGIN_SKILLS: SkillFile[] = Object.entries(RAW)
-  .filter(([p]) => p.endsWith('/SKILL.md'))
-  .map(([path, raw]) => {
-    const slug = slugOf(path);
-    const files = Object.keys(RAW)
-      .filter((p) => slugOf(p) === slug && !p.endsWith('/SKILL.md'))
-      .map((p) => p.replace(`./${slug}/`, ''))
-      .sort();
-    return { slug, files, ...parseSkillFrontmatter(raw) };
-  })
+export const PLUGIN_SKILLS: SkillFile[] = (metadata as PluginSkillMetadata[])
+  .map((entry) => ({
+    slug: entry.slug,
+    name: entry.name,
+    description: entry.description,
+    body: '',
+    files: [...entry.files],
+  }))
   .sort(compareSlug);
 
 export function getPluginSkill(slug: string): SkillFile | undefined {
   return PLUGIN_SKILLS.find((skill) => skill.slug === slug);
 }
 
+async function loadRawFile(slug: string, file: string): Promise<string | undefined> {
+  const loader = LAZY_RAW[`./${slug}/${file.replace(/^\.\//, '')}`];
+  if (!loader) return undefined;
+  try {
+    const raw = await loader();
+    return typeof raw === 'string' ? raw : raw?.default;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Parsed SKILL.md body, or the verbatim content of a named support file. */
-export function readPluginSkillFile(slug: string, file?: string): string | undefined {
-  if (!file) return getPluginSkill(slug)?.body;
-  // The glob key is relative to this module directory (this file is in skills/):./<slug>/<file>, without skills/ prefix
-  return RAW[`./${slug}/${file.replace(/^\.\//, '')}`];
+export async function readPluginSkillFile(slug: string, file?: string): Promise<string | undefined> {
+  if (!file) {
+    const raw = await loadRawFile(slug, 'SKILL.md');
+    return raw === undefined ? undefined : parseSkillFrontmatter(raw).body;
+  }
+  return loadRawFile(slug, file);
 }
 
 const DEFAULT_SKILL_INDEX_BUDGET_CHARS = 12_000;

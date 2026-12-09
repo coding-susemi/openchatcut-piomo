@@ -30,6 +30,18 @@ let bundlePromise;
 let uploadsDirProvider = () => UPLOAD_DIR;
 let linkedDir = null; // <serveUrl>/media/uploads symlink currently points to; reconnect when the directory changes
 
+// Packaged runtime readiness (bundle copy + compositor mirrors) is injected by
+// the embedded server before it listens. It must resolve before this module
+// memoizes a serve URL or reads the render environment.
+let runtimeReadiness = null;
+
+/** @param {(() => Promise<void>) | null} readiness */
+export function setRenderRuntimeReadiness(readiness) { runtimeReadiness = readiness; }
+
+async function awaitRuntimeReadiness() {
+  if (runtimeReadiness) await runtimeReadiness();
+}
+
 /** @param {() => string} fn returns the absolute path of the current asset directory*/
 export function setUploadsDirProvider(fn) { uploadsDirProvider = fn; }
 
@@ -137,6 +149,7 @@ let uploadsLive = false;
 // sync. Fallback (no symlink support): re-copy the uploads dir on each call so runtime
 // uploads still render, at the old per-render copy cost.
 export async function getServeUrl() {
+  await awaitRuntimeReadiness();
   if (!bundlePromise) {
     const prebuilt = process.env.CC_REMOTION_BUNDLE;
     const pending = prebuilt

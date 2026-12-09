@@ -12,6 +12,15 @@ import { useDashboardActions } from './useDashboardActions';
 
 const Editor = lazy(() => import('../Editor'));
 
+// The editor's template library is no longer part of the first-run Dashboard
+// path; warm it after paint so the first editor entry does not pay the 1.7 MB
+// catalog read on top of its own chunk.
+function prefetchEditorCatalog(): void {
+  const load = () => { void import('../editor/templateCatalog').catch(() => {}); };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(load, { timeout: 2_000 });
+  else setTimeout(load, 0);
+}
+
 export function AppSplash({ text }: { text: string }) {
   return (
     <div style={{
@@ -41,6 +50,8 @@ function EditorLoader({ meta, onHome, onRename }: EditorLoaderProps) {
   useEffect(() => {
     let alive = true;
     setLoad({ kind: 'loading' });
+    // Warm the editor chunk alongside the project read; the lazy mount reuses it.
+    void import('../Editor').catch(() => {});
     void loadProjectForEditing(meta.id).then((result) => {
       if (!alive) return;
       // "missing" opens a legitimately empty project; "unreadable" must block
@@ -134,5 +145,6 @@ export function DashboardRoute({
   refresh: () => Promise<void>;
 }) {
   const actions = useDashboardActions(refresh);
+  useEffect(() => { prefetchEditorCatalog(); }, []);
   return <Dashboard projects={projects} {...actions} />;
 }

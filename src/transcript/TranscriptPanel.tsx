@@ -11,6 +11,7 @@ import { ScriptView } from './TranscriptViews';
 import { theme } from '../theme';
 import { Icon } from '../components/icons';
 import { useT } from '../i18n/locale';
+import { promoteAgentBackendProbes } from '../app/appShell';
 import { clipLabel, isLikelyNonSpeech, mediaOnTrack, pickDefaultTrack, trackTitle, type TranscriptTrackOption } from './trackOptions';
 
 export type { TranscriptTrackOption } from './trackOptions';
@@ -40,6 +41,7 @@ export function TranscriptPanel({
   onImportSrt, onOpenCaptionStyles,
 }: TranscriptPanelProps) {
   const t = useT();
+  useEffect(() => { promoteAgentBackendProbes(); }, []);
   const { status, error, progressNote, runMany, reset } = useTranscript();
   const localProvider = preferredTranscriptionProvider() === 'local';
   const defaultId = useMemo(() => pickDefaultTrack(trackOptions, items), [trackOptions, items]);

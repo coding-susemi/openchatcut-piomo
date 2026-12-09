@@ -1,5 +1,6 @@
 import { startUiLocaleSync } from '../i18n/localeSync';
 import { t } from '../i18n/locale';
+import { markBootMilestone } from './bootMarks';
 import { useCallback, useEffect, useState } from 'react';
 import { applyGflowReady, applyLiveCaps, applyLiveKeyStatus, applyLiveModels, applyLocalTranscriptionReady, gflowReadyFromStatus } from '../agent/capabilities';
 import { fetchCodexModels, fetchCodexStatus } from '../agent/codex/client';
@@ -79,6 +80,7 @@ async function syncCopilotBackend(
     if (isActive()) applyCopilotAgentStatus(
       status, savedModel, savedReasoningEffort, models && !models.error ? models.models : [],
     );
+    markBootMilestone('copilot-applied');
   } catch {
     // An optional backend must not prevent configured API/Codex models from loading.
   }
@@ -100,6 +102,7 @@ async function syncClaudeCodeBackend(isActive: () => boolean, savedModel?: strin
       : null;
     if (isActive()) {
       applyClaudeCodeAgentStatus(status, savedModel, models && !models.error ? models.models : []);
+      markBootMilestone('claude-code-applied');
     }
   } catch {
     // An optional backend must not prevent configured API/Codex models from loading.
@@ -114,7 +117,10 @@ async function syncClaudeCodeBackend(isActive: () => boolean, savedModel?: strin
 async function syncPiomoBackend(isActive: () => boolean, savedModel?: string): Promise<void> {
   try {
     const status = await fetchPiomoStatus();
-    if (isActive()) applyPiomoAgentStatus(status, savedModel);
+    if (isActive()) {
+      applyPiomoAgentStatus(status, savedModel);
+      markBootMilestone('piomo-applied');
+    }
   } catch {
     // An optional backend must not prevent configured API/Codex models from loading.
   }
@@ -133,31 +139,122 @@ async function syncGflowReadiness(isActive: () => boolean): Promise<void> {
     if (!isActive()) return;
     const status = response.ok ? await response.json().catch(() => null) : null;
     applyGflowReady(gflowReadyFromStatus(status));
+    markBootMilestone('gflow-applied');
   } catch {
     if (isActive()) applyGflowReady(false);
   }
 }
 
+async function syncCodexBackend(
+  isActive: () => boolean,
+  savedModel?: string,
+  savedReasoningEffort?: string,
+): Promise<void> {
+  try {
+    const status = await fetchCodexStatus();
+    if (!isActive()) return;
+    const models = status.installed && status.account?.type !== 'apiKey'
+      ? await fetchCodexModels().catch(() => null)
+      : null;
+    if (!isActive()) return;
+    applyCodexAgentStatus(
+      status,
+      savedModel,
+      savedReasoningEffort,
+      models && !models.error ? models.models : [],
+    );
+    markBootMilestone('codex-applied');
+    // A user-pinned model always wins; only an unpinned composer jumps to Codex.
+    const active = getActiveAgentModelChoice();
+    if (active && active.backend !== 'codex' && !loadAgentModelPref()) {
+      const codex = getAgentModelSnapshot().choices.find((choice) => choice.backend === 'codex');
+      if (codex) selectAgentModel(codex.id);
+    }
+  } catch {
+    // An optional backend must not prevent configured API models from loading.
+  }
+}
+
+async function syncLocalTranscription(isActive: () => boolean): Promise<void> {
+  const ready = await probeLocalTranscription();
+  if (!isActive()) return;
+  // Applied after applyLiveCaps, so the local flag is never overwritten by the key snapshot.
+  applyLocalTranscriptionReady(ready);
+  markBootMilestone('local-asr-settled');
+}
+
+type OptionalBackendProbe = 'codex' | 'claude-code' | 'piomo' | 'local-asr' | 'gflow';
+
+const PROBE_IDLE_TIMEOUT_MS = 2_000;
+
+interface PendingProbe {
+  cancel(): void;
+  start(): void;
+}
+
+let pendingProbes = new Map<OptionalBackendProbe, PendingProbe>();
+
+function runDetached(work: () => Promise<void>): void {
+  void work().catch(() => {
+    // Detached optional backends never surface as startup failures.
+  });
+}
+
+function scheduleProbe(
+  name: OptionalBackendProbe,
+  work: () => Promise<void>,
+  savedBackend: boolean,
+): void {
+  if (savedBackend) {
+    runDetached(work);
+    return;
+  }
+  const start = () => {
+    pendingProbes.delete(name);
+    runDetached(work);
+  };
+  if (typeof requestIdleCallback === 'function') {
+    const handle = requestIdleCallback(start, { timeout: PROBE_IDLE_TIMEOUT_MS });
+    pendingProbes.set(name, { cancel: () => cancelIdleCallback(handle), start });
+    return;
+  }
+  const handle = setTimeout(start, 0);
+  pendingProbes.set(name, { cancel: () => clearTimeout(handle), start });
+}
+
+function resetPendingProbes(): void {
+  for (const probe of pendingProbes.values()) probe.cancel();
+  pendingProbes.clear();
+}
+
+/** Runs the still-idle optional probes now: opening the model picker, Settings, or the transcript panel. */
+export function promoteAgentBackendProbes(names?: readonly OptionalBackendProbe[]): void {
+  for (const [name, probe] of [...pendingProbes]) {
+    if (names && !names.includes(name)) continue;
+    probe.cancel();
+    probe.start();
+  }
+}
+
+async function fetchLiveAgentStatus(): Promise<LiveAgentStatus> {
+  const response = await fetch('/api/keys');
+  if (!response.ok) throw new Error('Agent key status is unavailable.');
+  return response.json() as Promise<LiveAgentStatus>;
+}
+
 export async function syncAgentBackends(isActive: () => boolean): Promise<void> {
-  const [keyResult, codexResult, localAsrResult] = await Promise.allSettled([
-    fetch('/api/keys').then(async (response): Promise<LiveAgentStatus> => {
-      if (!response.ok) throw new Error('Agent key status is unavailable.');
-      return response.json() as Promise<LiveAgentStatus>;
-    }),
-    fetchCodexStatus(),
-    probeLocalTranscription(),
-  ]);
+  resetPendingProbes();
+  // The fast key snapshot lands on its own; optional CLI probes may take seconds and no longer hold it back.
+  const keyStatus = await fetchLiveAgentStatus().catch(() => null);
   if (!isActive()) return;
   let savedCodexModel: string | undefined;
   let savedCodexReasoningEffort: string | undefined;
   let savedClaudeCodeModel: string | undefined;
   let savedPiomoModel: string | undefined;
-  if (keyResult.status === 'fulfilled') {
-    const { caps, keys, models } = keyResult.value;
+  if (keyStatus) {
+    const { caps, keys, models } = keyStatus;
     if (caps) applyLiveCaps(caps);
     if (keys) applyLiveKeyStatus(keys);
-    // Set after applyLiveCaps so a startup snapshot cannot overwrite it.
-    applyLocalTranscriptionReady(localAsrResult.status === 'fulfilled' && localAsrResult.value === true);
     if (models) {
       applyLiveModels(models);
       applyAgentModelStatus(keys ?? {}, models);
@@ -166,40 +263,19 @@ export async function syncAgentBackends(isActive: () => boolean): Promise<void> 
       savedClaudeCodeModel = models.CLAUDE_CODE_MODEL;
       savedPiomoModel = models.PIOMO_MODEL;
       if (models.COPILOT_MODEL || loadAgentModelPref()?.startsWith('copilot:')) {
-        void syncCopilotBackend(isActive, models.COPILOT_MODEL, models.COPILOT_REASONING_EFFORT);
+        runDetached(() => syncCopilotBackend(isActive, models.COPILOT_MODEL, models.COPILOT_REASONING_EFFORT));
       }
     }
     startUiLocaleSync(models?.UI_LOCALE);
+    markBootMilestone('agent-keys-applied');
   }
-  // Detached like the Copilot probe: `claude --version` plus `claude auth
-  // status` can take seconds, and configured API/Codex models must stay usable
-  // while it runs. Unlike Copilot it is never gated on a saved model, because
-  // an unconfigured install is exactly the case this has to surface.
-  void syncClaudeCodeBackend(isActive, savedClaudeCodeModel);
-  // PIOMO is also detected without a saved model: an installed CLI must appear
-  // in the composer even before the user opens its settings page.
-  void syncPiomoBackend(isActive, savedPiomoModel);
-  // The local paid Flow CLI lights its vendor rows only after verified readiness.
-  void syncGflowReadiness(isActive);
-  if (codexResult.status !== 'fulfilled') return;
-  const modelResult = codexResult.value.installed && codexResult.value.account?.type !== 'apiKey'
-    ? await fetchCodexModels().catch(() => null)
-    : null;
-  if (!isActive()) return;
-  applyCodexAgentStatus(
-    codexResult.value,
-    savedCodexModel,
-    savedCodexReasoningEffort,
-    modelResult && !modelResult.error ? modelResult.models : [],
-  );
-  // When Codex (the MCP route) is available and the user has never pinned a
-  // model, make Codex the active model so the composer starts on the MCP
-  // backend instead of the configured default LLM.
-  const active = getActiveAgentModelChoice();
-  if (active && active.backend !== 'codex' && !loadAgentModelPref()) {
-    const codex = getAgentModelSnapshot().choices.find((choice) => choice.backend === 'codex');
-    if (codex) selectAgentModel(codex.id);
-  }
+  // Saved backends probe immediately; the rest wait for a bounded idle slot and are promoted on demand.
+  scheduleProbe('codex', () => syncCodexBackend(isActive, savedCodexModel, savedCodexReasoningEffort),
+    Boolean(savedCodexModel || savedCodexReasoningEffort));
+  scheduleProbe('local-asr', () => syncLocalTranscription(isActive), false);
+  scheduleProbe('claude-code', () => syncClaudeCodeBackend(isActive, savedClaudeCodeModel), Boolean(savedClaudeCodeModel));
+  scheduleProbe('piomo', () => syncPiomoBackend(isActive, savedPiomoModel), Boolean(savedPiomoModel));
+  scheduleProbe('gflow', () => syncGflowReadiness(isActive), false);
 }
 
 export function useAppRoute(): AppRoute {

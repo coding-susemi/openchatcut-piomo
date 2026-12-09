@@ -1,5 +1,5 @@
 import './chdir-first.ts';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -14,6 +14,7 @@ import {
   type SaveDialogOptions,
 } from 'electron';
 import { buildTextContextMenuTemplate } from './context-menu.ts';
+import { bootTrace, bootTraceEnabled, runBootTraceScenario } from './boot-trace.ts';
 import { startEmbeddedServer } from './embedded-server.ts';
 import { createTransparentMovProxy, importLocalMedia } from '../server/local-media-import.ts';
 import {
@@ -27,12 +28,7 @@ import { supportsDirectDesktopUpdates } from './update-service.ts';
 import { installDesktopInferenceIpc } from './native-inference-ipc.ts';
 import { detectDesktopHardwareProfile } from './native-hardware-profile.ts';
 import { installDirectoryWatchIpc } from './directory-watch-ipc.ts';
-import {
-  AGENT_IMPORT_ROOTS_KEY,
-  importAgentPathsWithGrant,
-} from '../server/local-path-import.ts';
 import { getKey, setKeys } from '../server/keystore.ts';
-import { AGENT_PATH_IMPORT_CHANNEL } from '../shared/directory-import.ts';
 import { AGENT_LOCAL_MEDIA_CHANNEL } from '../shared/agent-local-media.ts';
 import { AGENT_LOCAL_TEXT_CHANNEL } from '../shared/agent-local-text.ts';
 import { readLocalTextFile } from '../server/agent-local-text.ts';
@@ -40,12 +36,13 @@ import { browseLocalMedia } from '../server/agent-local-media.ts';
 import { modelCachePath } from '../shared/model-cache-path.ts';
 import { isTranscriptWindowPayload, TRANSCRIPT_WINDOW_CHANNELS, type TranscriptWindowPayload } from '../shared/transcript-window.ts';
 import {
-  assertTrustedDesktopSenderUrl,
   resolveDesktopDevOrigin,
   resolveDesktopPageUrlDecision,
 } from './page-origin.ts';
 import type { DesktopPageUrlDecision, DesktopPageUrlSurface } from './page-origin.ts';
-import { preparePackagedRuntime } from './packaged-runtime.ts';
+import { configurePackagedRuntime, ensurePackagedRuntimeReady } from './packaged-runtime.ts';
+import { installAgentPathImportIpc } from './agent-path-import-ipc.ts';
+import { trustedDesktopHandler } from './trusted-ipc.ts';
 import {
   describeMissingRuntimeAssets,
   missingRuntimeAssets,
@@ -99,33 +96,11 @@ const SMOKE_TIMEOUT_MS = SMOKE_RENDER ? 240_000 : 90_000;
 let mainWindow: BrowserWindow | null = null;
 let directoryWatchForRestart: ReturnType<typeof installDirectoryWatchIpc> | undefined;
 
-type DesktopIpcHandler = Parameters<typeof ipcMain.handle>[1];
-
-function trustedDesktopHandler(
-  trustedOrigin: string,
-  handler: DesktopIpcHandler,
-): DesktopIpcHandler {
-  return (event, ...args) => {
-    assertTrustedDesktopSenderUrl(event.senderFrame?.url ?? '', trustedOrigin);
-    return handler(event, ...args);
-  };
-}
-
 function handOffExternalUrl(decision: DesktopPageUrlDecision): void {
   if (decision.action !== 'open-external') return;
   void shell.openExternal(decision.url).catch((error: unknown) => {
     console.error('[desktop] failed to open external URL:', error);
   });
-}
-
-function agentImportPickerDefaultPath(requestedPath: string): string {
-  try {
-    return existsSync(requestedPath) && statSync(requestedPath).isDirectory()
-      ? requestedPath
-      : dirname(requestedPath);
-  } catch {
-    return dirname(requestedPath);
-  }
 }
 
 function installDesktopPageGuards(win: BrowserWindow, trustedOrigin: string): void {
@@ -334,8 +309,30 @@ function registerDesktopHandlers(trustedOrigin: string): void {
 }
 
 
+function startPackagedRuntimeWhenIdle(win: BrowserWindow): void {
+  const idle = `new Promise((resolve) => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(true), { timeout: 4000 });
+    else setTimeout(() => resolve(true), 2000);
+  })`;
+  void win.webContents.executeJavaScript(idle)
+    .then(() => ensurePackagedRuntimeReady())
+    .then(() => bootTrace('packaged-runtime-ready'))
+    .catch((error: unknown) => {
+      console.warn('[desktop] packaged runtime prep will retry on the first render:', error);
+    });
+}
+
 async function boot(): Promise<void> {
+  bootTrace('boot-start');
   await app.whenReady();
+  bootTrace('when-ready');
+  const packagedPaths = app.isPackaged
+    ? {
+        resourcesPath: process.resourcesPath,
+        userDataPath: app.getPath('userData'),
+        version: app.getVersion(),
+      }
+    : null;
   if (app.isPackaged) {
     const missing = missingRuntimeAssets(packagedRuntimeAssetChecks({
       resourcesPath: process.resourcesPath,
@@ -345,79 +342,30 @@ async function boot(): Promise<void> {
     if (missing.length) console.error(`[desktop] ${describeMissingRuntimeAssets(missing)}`);
     const fatal = runtimeAssetFailure(missing);
     if (fatal) throw new Error(fatal);
-    await preparePackagedRuntime({
-      resourcesPath: process.resourcesPath,
-      userDataPath: app.getPath('userData'),
-      version: app.getVersion(),
-    });
+  }
+  if (packagedPaths) {
+    configurePackagedRuntime(packagedPaths);
+    // Smoke renders through the packaged assets immediately; keep its explicit coverage.
+    if (SMOKE) await ensurePackagedRuntimeReady();
   }
   const devOrigin = resolveDesktopDevOrigin({
     configuredDevUrl: process.env.CC_DESKTOP_DEV_URL,
     packaged: app.isPackaged,
     smoke: SMOKE,
   });
-  const origin = devOrigin ?? (await startEmbeddedServer(DIST_DIR)).origin;
-  registerDesktopHandlers(origin);
-  installProjectStoreIpc(origin);
-  installEditorAuthIpc(origin);
-  installDesktopUpdateIpc(origin, {
-    enabled: supportsDirectDesktopUpdates({
-      packaged: app.isPackaged,
-      smoke: SMOKE,
-      platform: process.platform,
-    }),
-  });
-  directoryWatchForRestart = installDirectoryWatchIpc(origin);
-  ipcMain.handle(AGENT_LOCAL_MEDIA_CHANNEL, trustedDesktopHandler(origin,
-    async (_event, request: unknown) => browseLocalMedia(request)));
-  ipcMain.handle(AGENT_LOCAL_TEXT_CHANNEL, trustedDesktopHandler(origin,
-    async (_event, request: unknown) => readLocalTextFile(request)));
-  ipcMain.handle(AGENT_PATH_IMPORT_CHANNEL, trustedDesktopHandler(origin, async (event, request: unknown) => {
-    const value = request as { paths?: unknown; projectId?: unknown; knownHashes?: unknown };
-    const paths = Array.isArray(value?.paths)
-      ? value.paths.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0 && entry.length < 4096)
-      : [];
-    const knownHashes = Array.isArray(value?.knownHashes)
-      ? value.knownHashes.filter((entry): entry is string => typeof entry === 'string' && entry.length <= 128)
-      : [];
-    if (!paths.length || paths.length > 100 || paths.length !== (value.paths as unknown[]).length
-      || typeof value?.projectId !== 'string') {
-      throw new Error('invalid agent path import request');
-    }
-    return importAgentPathsWithGrant({ paths, projectId: value.projectId, knownHashes }, {
-      chooseRoot: async (requestedPath) => {
-        const parent = BrowserWindow.fromWebContents(event.sender);
-        const options: OpenDialogOptions = {
-          title: '选择允许 Agent 访问的素材文件夹',
-          defaultPath: agentImportPickerDefaultPath(requestedPath),
-          properties: ['openDirectory'],
-        };
-        const selected = parent
-          ? await dialog.showOpenDialog(parent, options)
-          : await dialog.showOpenDialog(options);
-        return selected.canceled ? null : (selected.filePaths[0] ?? null);
-      },
-      readRoots: () => getKey(AGENT_IMPORT_ROOTS_KEY as never),
-      writeRoots: (roots) => setKeys({ [AGENT_IMPORT_ROOTS_KEY]: roots }),
+  const serverPromise = (devOrigin
+    ? Promise.resolve(null)
+    : startEmbeddedServer(DIST_DIR, {
+        ensureRenderRuntime: packagedPaths ? ensurePackagedRuntimeReady : undefined,
+      }))
+    .then((server) => {
+      bootTrace('server-listening', { origin: server?.origin ?? devOrigin, dev: Boolean(devOrigin) });
+      return server;
     });
-  }));
-  const hardware = await detectDesktopHardwareProfile(app);
-  const desktopInference = installDesktopInferenceIpc(
-    origin,
-    modelCachePath(app.getPath('home')),
-    hardware,
-  );
-  onAcceptedShutdown(app, () => desktopInference.dispose(), (error) => console.error('[desktop] inference shutdown failed:', error));
-  console.log(`[desktop] ${devOrigin ? 'live source' : 'embedded server'} at ${origin}`);
-
-  // A UI_SCALE saved before the shipped base changed is rebased once, so the window
-  // keeps its size after the update (window-scale.ts explains the base).
-  try {
-    const rebased = await migrateUiScaleBase({ getKey: (name) => getKey(name as never), setKeys });
-    if (rebased) console.log(`[desktop] UI scale rebased: ${rebased.from} → ${rebased.to}`);
-  } catch (error) {
-    console.warn('[desktop] UI scale rebase skipped:', error);
-  }
+  const hardwarePromise = detectDesktopHardwareProfile(app).then((hardware) => {
+    bootTrace('hardware-profile');
+    return hardware;
+  });
 
   const initialBounds = resolveInitialDesktopWindowBounds(screen.getPrimaryDisplay().workArea);
   const win = new BrowserWindow({
@@ -435,6 +383,7 @@ async function boot(): Promise<void> {
       backgroundThrottling: false,
     },
   });
+  bootTrace('window-created', { show: !SMOKE });
   applyDesktopWindowFrame(win);
   installResponsiveWindowScale(win);
   const uninstallRendererRecovery = installWindowsRendererRecovery(win);
@@ -443,18 +392,66 @@ async function boot(): Promise<void> {
     uninstallRendererRecovery();
     mainWindow = null;
   });
+
+  const [server, hardware] = await Promise.all([serverPromise, hardwarePromise]);
+  if (win.isDestroyed()) return;
+  const origin = devOrigin ?? server!.origin;
+  registerDesktopHandlers(origin);
+  installProjectStoreIpc(origin);
+  installEditorAuthIpc(origin);
+  installDesktopUpdateIpc(origin, {
+    enabled: supportsDirectDesktopUpdates({
+      packaged: app.isPackaged,
+      smoke: SMOKE,
+      platform: process.platform,
+    }),
+  });
+  directoryWatchForRestart = installDirectoryWatchIpc(origin);
+  ipcMain.handle(AGENT_LOCAL_MEDIA_CHANNEL, trustedDesktopHandler(origin,
+    async (_event, request: unknown) => browseLocalMedia(request)));
+  ipcMain.handle(AGENT_LOCAL_TEXT_CHANNEL, trustedDesktopHandler(origin,
+    async (_event, request: unknown) => readLocalTextFile(request)));
+  installAgentPathImportIpc(origin);
+  const desktopInference = installDesktopInferenceIpc(
+    origin,
+    modelCachePath(app.getPath('home')),
+    hardware,
+  );
+  onAcceptedShutdown(app, () => desktopInference.dispose(), (error) => console.error('[desktop] inference shutdown failed:', error));
+  console.log(`[desktop] ${devOrigin ? 'live source' : 'embedded server'} at ${origin}`);
+  bootTrace('ipc-installed');
+
+  // A UI_SCALE saved before the shipped base changed is rebased once, so the window
+  // keeps its size after the update (window-scale.ts explains the base).
+  try {
+    const rebased = await migrateUiScaleBase({ getKey: (name) => getKey(name as never), setKeys });
+    if (rebased) console.log(`[desktop] UI scale rebased: ${rebased.from} → ${rebased.to}`);
+  } catch (error) {
+    console.warn('[desktop] UI scale rebase skipped:', error);
+  }
+  bootTrace('ui-scale-migrated');
+
   installDesktopPageGuards(win, origin);
   win.webContents.on('context-menu', (_event, params) => {
     const template = buildTextContextMenuTemplate(params);
     if (!template.length) return;
     Menu.buildFromTemplate(template).popup({ window: win });
   });
+  win.webContents.once('did-finish-load', () => {
+    bootTrace('did-finish-load');
+    if (packagedPaths && !SMOKE) startPackagedRuntimeWhenIdle(win);
+  });
+  bootTrace('load-url', { origin });
   await win.loadURL(`${origin}/`);
 
   if (SMOKE) {
     await runDesktopSmokeProbe(origin, win, SMOKE_RENDER);
     console.log('SMOKE-OK');
     exitSmoke(0);
+  }
+  if (bootTraceEnabled()) {
+    await runBootTraceScenario(win);
+    app.exit(0);
   }
 }
 

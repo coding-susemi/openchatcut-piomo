@@ -12,7 +12,7 @@ import { asPluginTpl, asPluginZoom } from '../../library/pluginTemplateCatalog';
 import { isPluginAssetId } from '../../plugins/types';
 import { customTransitionUniforms, getCustomTransition } from '../../gl/customTransitions';
 import { ALL_FX, serializableDefsFor } from '../../gl/fx/effects';
-import { TEMPLATES } from '../../editor/initial';
+import { TEMPLATES } from '../../editor/templateCatalog';
 import { t } from '../../i18n/locale';
 import { isIsolateAudioFxId, strengthFromAudioFxId } from '../../audio/isolateVoice';
 import { showAppToast } from '../../ui/appToast';

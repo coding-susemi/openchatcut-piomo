@@ -9,7 +9,7 @@ import { loadCreativeMode, saveCreativeMode } from '../persist/projectStore';
 import { loadChatAutoApply } from '../persist/sessionPrefs';
 import type { SelectedPreviewStatus } from '../gl/previewAdapter';
 import { showAppToast } from '../ui/appToast';
-import { TEMPLATES } from './initial';
+import { TEMPLATES } from './templateCatalog';
 import { planInspectorBatch } from './inspectorBatch';
 import type { EditorCommands } from './store';
 import type { ProjectDoc, TimelineState } from './types';

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useT } from '../../i18n/locale';
+import { promoteAgentBackendProbes } from '../../app/appShell';
 import { theme } from '../../theme';
 import {
   reasoningOverrideFor, selectAgentModel, type AgentModelChoice, type ReasoningOverride,
@@ -109,6 +110,7 @@ export function ComposerModelPicker({
   readonly onReasoningOverrideChange: (value: ReasoningOverride | undefined) => void;
 }) {
   const t = useT();
+  useEffect(() => { promoteAgentBackendProbes(); }, []);
   const [piomoShowAll, setPiomoShowAll] = useState(false);
   const choices = view.modelState.choices.filter((choice) => (
     choice.id === view.modelState.activeId || !isRetiredModel(choice.model)

@@ -19,6 +19,11 @@ import { listenWithAffinity } from './embedded-port.ts';
 import { runtimeProfile } from '../server/runtime-profile.ts';
 import { distStaticMiddleware, uploadsMiddleware } from './static-files.ts';
 import { registerProductAssetRoot } from '../server/product-assets.ts';
+import { setRenderRuntimeReadiness } from '../server/plugins/export-rendering.ts';
+
+export interface EmbeddedServerOptions {
+  readonly ensureRenderRuntime?: () => Promise<void>;
+}
 
 export interface EmbeddedServer {
   server: Server;
@@ -72,7 +77,13 @@ export function mountAssemblyAiProxy(
   app.use('/assemblyai', proxyMiddleware(route));
 }
 
-export async function startEmbeddedServer(distDir: string): Promise<EmbeddedServer> {
+export async function startEmbeddedServer(
+  distDir: string,
+  options: EmbeddedServerOptions = {},
+): Promise<EmbeddedServer> {
+  // Every render consumer awaits the same packaged-runtime promise before
+  // choosing a serve bundle or reading the compositor environment.
+  setRenderRuntimeReadiness(options.ensureRenderRuntime ?? null);
   // Product files (fonts, voice samples, LUTs, …) live in resources/dist when packaged.
   registerProductAssetRoot(distDir);
   await seedFromEnvLocal();

@@ -2,7 +2,7 @@
 //
 // The browser agent context carries the bundled template registry plus whatever
 // plugin packs the user installed. A headless host has no renderer, so it reads
-// the same two sources itself: the bundled templates (src/editor/initial.ts) and
+// the same two sources itself: the bundled templates (src/editor/templateCatalog.ts) and
 // the on-disk pack store, mapped through the very same pluginTemplates() the
 // renderer uses — no second mapping, no silently different catalog.
 //
@@ -10,7 +10,7 @@
 // whose envelope is well-formed and whose mg-template items have the fields
 // pluginTemplates() reads are kept; anything else is dropped rather than mapped
 // into a half-built template.
-import { TEMPLATES } from '../../src/editor/initial.ts';
+import { TEMPLATES } from '../../src/editor/templateCatalog.ts';
 import { AUDIO_ASSETS, type AudioAsset } from '../../src/audio/library.ts';
 import { pluginTemplates } from '../../src/library/pluginTemplateCatalog.ts';
 import { PLUGIN_FORMAT, type PluginMgTemplateItem } from '../../src/plugins/types.ts';
