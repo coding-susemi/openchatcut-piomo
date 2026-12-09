@@ -175,7 +175,7 @@ export function captionOverlayVisible(s: TimelineState): boolean {
 /** total timeline length = last item's end (min 1s). */
 export function timelineDuration(s: TimelineState): number {
   const end = s.items.reduce((m, it) => Math.max(m, it.startFrame + it.durationInFrames), 0);
-  return Math.max(end, s.fps);
+  return Math.max(end, Math.ceil(s.fps));
 }
 
 /** first free frame on a track (append point). */

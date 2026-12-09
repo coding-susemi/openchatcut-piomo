@@ -8,6 +8,7 @@
 // stream (the alpha proxy), and as time_reference (samples since midnight) for
 // Broadcast WAV.
 import type { ExportMediaStart } from '../shared/export-media-sources.ts';
+import { parseTimecode, TICKS_PER_SECOND, TickError, type Rational } from '../src/editor/ticks.ts';
 import { ffprobeBin } from './media-binaries.ts';
 import { spawnMediaProcess } from './media-process.ts';
 
@@ -21,6 +22,52 @@ const TIMECODE_LABEL = /^(\d{1,2}):([0-5]\d):([0-5]\d)([:;.])(\d{2,3})$/;
 interface Rate {
   readonly num: number;
   readonly den: number;
+}
+
+/** A/B seconds per PTS unit, relative to the stream's first presentation timestamp. */
+export interface MediaPtsClock {
+  readonly origin: bigint;
+  readonly timeBase: Rational;
+}
+
+/** (PTS - origin) × A/B seconds if ticksPerUnit=1, or × A×T/B in ticks. */
+function relativePts(pts: bigint, clock: MediaPtsClock, ticksPerUnit: bigint): Rational {
+  const { origin, timeBase: { num, den } } = clock;
+  if (pts < 0n || origin < 0n || pts < origin || num <= 0n || den <= 0n) {
+    throw new RangeError('Invalid PTS or presentation clock');
+  }
+  return { num: (pts - origin) * num * ticksPerUnit, den };
+}
+
+export function mediaPtsSeconds(pts: bigint, clock: MediaPtsClock): Rational {
+  return relativePts(pts, clock, 1n);
+}
+
+/** Preserve the rational endpoints by passing their native integer PTS to FFmpeg's trim. */
+export function ffmpegTrimArgs(startPts: bigint, endPts: bigint, clock: MediaPtsClock): string[] {
+  if (endPts <= startPts) throw new RangeError('Expected a nonempty half-open PTS trim range');
+  mediaPtsSeconds(startPts, clock);
+  mediaPtsSeconds(endPts, clock);
+  // The input filter time base must be A/B. -copyts preserves the origin;
+  // trim excludes end_pts and setpts normalizes the retained stream to zero.
+  return ['-copyts', '-vf', `trim=start_pts=${startPts}:end_pts=${endPts},setpts=PTS-STARTPTS`];
+}
+
+/** Scan display-order VFR [PTS_i,PTS_{i+1}) intervals in the stream's original time base. */
+export function coveringVfrFrame(
+  tick: bigint, framePts: readonly bigint[], endPts: bigint, clock: MediaPtsClock,
+): number | null {
+  const end = relativePts(endPts, clock, TICKS_PER_SECOND);
+  let later = end.num;
+  let covering: number | null = null;
+  const position = tick * end.den;
+  for (let i = framePts.length - 1; i >= 0; i--) {
+    const { num } = relativePts(framePts[i]!, clock, TICKS_PER_SECOND);
+    if (num >= later) throw new RangeError('VFR presentation boundaries must strictly increase');
+    if (num <= position && position < later) covering = i;
+    later = num;
+  }
+  return covering;
 }
 
 type ProbeTags = Readonly<Record<string, unknown>>;
@@ -62,18 +109,21 @@ export function parseFrameRate(value: unknown): Rate | null {
 export function timecodeStart(label: string, rate: Rate | null): ExportMediaStart | null {
   const match = TIMECODE_LABEL.exec(label.trim());
   if (!match || !rate) return null;
-  const [hours, minutes, seconds, frame] = [match[1], match[2], match[3], match[5]].map(Number) as [number, number, number, number];
-  const nominal = Math.round(rate.num / rate.den);
-  if (nominal <= 0 || frame >= nominal) return null;
   const dropFrame = match[4] !== ':';
-  let frames = ((hours * 60 + minutes) * 60 + seconds) * nominal + frame;
-  if (dropFrame) {
-    if (nominal % 30 !== 0) return null;
-    const totalMinutes = hours * 60 + minutes;
-    frames -= (nominal / 15) * (totalMinutes - Math.floor(totalMinutes / 10));
+  if (!Number.isSafeInteger(rate.num) || !Number.isSafeInteger(rate.den)) return null;
+  try {
+    const frame = String(Number(match[5])).padStart(2, '0');
+    const frames = parseTimecode(`${match[1].padStart(2, '0')}:${match[2]}:${match[3]}${dropFrame ? ';' : ':'}${frame}`, {
+      num: BigInt(rate.num), den: BigInt(rate.den),
+    });
+    const value = Number(frames * BigInt(rate.den));
+    return value > 0 && Number.isSafeInteger(value)
+      ? { value, timescale: rate.num, timecode: label.trim(), dropFrame }
+      : null;
+  } catch (error) {
+    if (error instanceof TickError) return null;
+    throw error;
   }
-  if (frames <= 0) return null;
-  return { value: frames * rate.den, timescale: rate.num, timecode: label.trim(), dropFrame };
 }
 
 /** The `timecode` tag: lowercase from MOV/MP4/MXF, `TIMECODE` from Matroska/WebM. */

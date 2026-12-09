@@ -9,7 +9,7 @@ import { useT } from '../../i18n/locale';
 import { startTimelineRulerScrub } from './timelineRulerScrub';
 import {
   HEADER_W, RULER_H, fmtClock, fmtRuler, framePointInWindow, intersectFrameRange,
-  rulerTickWindow, type TimelineFrameWindow,
+  rulerGridClock, rulerTickWindow, type TimelineFrameWindow,
 } from './timelineUtil';
 
 interface TimelineRulerProps {
@@ -49,6 +49,7 @@ export function TimelineRuler({
   const timelineId = (state as { id?: string }).id;
   useLayoutEffect(() => () => { stopScrub.current?.(); }, [pickMode, timelineId]);
   const tickWindow = rulerTickWindow(visibleWindow, rulerEndFrame, majorFrames, minorTicksPerMajor);
+  const grid = rulerGridClock(state.fps, majorFrames, minorFrames);
   const visibleMarkers = markers.filter((marker) => marker.scope === 'project' && (
     marker.id === pinnedMarkerId
     || framePointInWindow(marker.fromFrame, visibleWindow)
@@ -79,27 +80,25 @@ export function TimelineRuler({
             ))
           : Array.from({ length: tickWindow.majorCount }).map((_, offset) => {
               const i = tickWindow.firstMajor + offset * tickWindow.majorStride;
-              const f = i * majorFrames;
-              const left = f * px;
+              const mark = grid.major(i);
+              const left = mark.frame * px;
               return (
                 <div key={i} style={{ position: 'absolute', left, top: 0, height: '100%', pointerEvents: 'none' }}>
                   <div style={{ position: 'absolute', left: 0, bottom: 0, width: 1, height: 10, background: theme.borderLight }} />
                   <span style={{ position: 'absolute', left: 4, top: 5, whiteSpace: 'nowrap', color: theme.textMuted, fontVariantNumeric: 'tabular-nums' }}>
-                    {fmtRuler(f, state.fps)}
+                    {mark.label}
                   </span>
                   {/* minor ticks between majors (density scales with zoom) */}
                   {Array.from({ length: minorTicksPerMajor }).map((__, m) => {
-                    const mf = f + (m + 1) * minorFrames;
                     const minorOrdinal = i * minorTicksPerMajor + m;
                     if (minorOrdinal % tickWindow.minorStride !== 0) return null;
-                    if (mf >= f + majorFrames) return null;
                     const mid = m + 1 === Math.round(minorTicksPerMajor / 2);
                     return (
                       <div
                         key={m}
                         style={{
                           position: 'absolute',
-                          left: (m + 1) * minorFrames * px,
+                          left: grid.minorOffset(m + 1) * px,
                           bottom: 0,
                           width: 1,
                           height: mid ? 7 : 4,

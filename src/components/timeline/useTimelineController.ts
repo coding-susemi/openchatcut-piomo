@@ -37,7 +37,7 @@ import {
 import { isTimelineDragOverChat } from './timelineChatDrop';
 import {
   HEADER_W, MAX_ROW, MIN_ROW, RULER_H, TRACK_ROW, buildTimelineIndexes,
-  rulerMajorSeconds, rulerMinorCount, timelineFrameWindow, timelinePinnedItemIds,
+  rulerGridSteps, timelineFrameWindow, timelinePinnedItemIds,
   type EditMode,
 } from './timelineUtil';
 import {
@@ -242,11 +242,7 @@ export function useTimelineController({
     return Math.max(MIN_ROW, Math.min(MAX_ROW * trackScale, TRACK_ROW * trackScale));
   };
   const tracksHeight = trackIds.reduce((sum, id) => sum + rowHeightOf(id), 0);
-  const majorSec = rulerMajorSeconds(px, state.fps);
-  const majorFrames = Math.max(1, Math.round(majorSec * state.fps));
-  const minorDivs = rulerMinorCount(majorSec) + 1; // subdivisions between majors
-  const minorFrames = Math.max(1, Math.round(majorFrames / minorDivs));
-  const minorTicksPerMajor = Math.max(1, Math.round(majorFrames / minorFrames) - 1);
+  const { majorFrames, minorFrames, minorTicksPerMajor } = rulerGridSteps(px, state.fps);
   const rulerSpanFrames = Math.max(total, Math.ceil((innerW - HEADER_W) / Math.max(px, 0.001)));
 
   const frameFromClientX = (clientX: number): number => {

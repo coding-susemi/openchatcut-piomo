@@ -6,12 +6,25 @@
 import type { MediaAsset, TimelineItem } from './types.js';
 import { hasOperationalTranscript } from '../transcript/types.js';
 import { isWindowedMotionGraphic } from './motionGraphicTime.js';
+import { floorDiv, legacyNumberRatio } from './ticks.js';
 
 type SourceItem = Pick<TimelineItem, 'kind' | 'src' | 'sourceAssetId' | 'playbackRate' | 'transcript' | 'transcriptStale' | 'designDurationInFrames'>;
 export type SourceTimingItem = Pick<TimelineItem, 'srcInFrame' | 'playbackRate'>;
 export interface SourceFrameWindow {
   startFrame: number;
   endFrame: number;
+}
+
+function wholeRemainingFrames(total: number, start: number, speed: number): number {
+  const end = legacyNumberRatio(total);
+  const entry = legacyNumberRatio(Math.max(0, start));
+  const rate = legacyNumberRatio(speed);
+  // Both legacy positions are on the same project frame clock. The rational
+  // ticks-per-frame factor cancels when converting the source span back to frames.
+  const remaining = (end.num * entry.den - entry.num * end.den) * rate.den;
+  const frames = Number(floorDiv(remaining, end.den * entry.den * rate.num));
+  if (!Number.isSafeInteger(frames)) throw new RangeError('Source frame limit overflow');
+  return Math.max(1, frames);
 }
 
 /** Convert a timeline-frame delta to its source-media-frame delta. Fractional source frames are preserved. */
@@ -77,7 +90,7 @@ export function remainingSourceFrames(
 ): number | null {
   // A split motion-graphic piece can run no further than the end of the design it is a window of.
   if (isWindowedMotionGraphic(item)) {
-    return Math.max(1, Math.floor(item.designDurationInFrames! - Math.max(0, srcInFrame)));
+    return wholeRemainingFrames(item.designDurationInFrames!, srcInFrame, 1);
   }
   if (item.kind !== 'video' && item.kind !== 'audio') return null;
   if (item.kind === 'audio' && hasOperationalTranscript(item)) return null;
@@ -87,5 +100,5 @@ export function remainingSourceFrames(
     : assets.find((asset) => asset.src === item.src);
   const total = sourceAsset?.durationInFrames ?? 0;
   if (!(total > 0)) return null;
-  return Math.max(1, Math.floor(sourceFramesToTimelineFrames(item, total - Math.max(0, srcInFrame))));
+  return wholeRemainingFrames(total, srcInFrame, Math.max(0.01, item.playbackRate ?? 1));
 }
