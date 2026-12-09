@@ -6,7 +6,12 @@
 // u_time and per-transition extras). Framework-free; React integration lives
 // beside the composition.
 
-import { GL_COLOR_PIPELINE } from './colorPipeline.js';
+import { GL_COLOR_PIPELINE, type ColorPipeline } from './colorPipeline.js';
+import presentFrag from './shaders/linear-present.frag.js';
+import layerFrag from './shaders/linear-layer.frag.js';
+import dissolve from './shaders/cross-dissolve.frag.js';
+import linearDissolve from './shaders/linear-dissolve.frag.js';
+import linearOpacity from './shaders/linear-opacity.frag.js';
 import {
   link, makeTexture, setUniform as setGlUniform, uploadTexture,
 } from './runtimeShaders.js';
@@ -23,11 +28,19 @@ export function activeGlRuntimeCount(): number {
 }
 
 /** create a runtime bound to (and sized like) the given canvas */
-export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
+export type RasterInput = { source: TexImageSource; opacity: number; passes?: FxPass[] };
+export type RasterLayer = RasterInput & { transition?: {
+  incoming: RasterInput; frag: string; progress: number; uniforms: Record<string, UniformValue>;
+} };
+export function createGlRuntime(canvas: HTMLCanvasElement, options?: { colorPipeline: ColorPipeline }): GlRuntime & {
+  renderLayers(layers: readonly RasterLayer[]): void;
+  colorPipeline: ColorPipeline;
+} {
   // preserveDrawingBuffer: thumb previews copy via drawImage right after draw;
   // without it some GPUs present+clear before the 2D readback lands.
   const gl = canvas.getContext('webgl2', { premultipliedAlpha: false, alpha: true, preserveDrawingBuffer: true });
   if (!gl) throw new Error('WebGL2 not available');
+  const linear = options?.colorPipeline === 'linear-f32' && !!gl.getExtension('EXT_color_buffer_half_float');
   const colorManagedGl = gl as WebGL2RenderingContext & {
     drawingBufferColorSpace?: PredefinedColorSpace;
     unpackColorSpace?: PredefinedColorSpace;
@@ -57,11 +70,16 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     const make = () => {
       const tex = makeTexture(gl);
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, canvas.width, canvas.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, linear ? gl.RGBA16F : gl.RGBA, canvas.width, canvas.height, 0,
+        gl.RGBA, linear ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
       const fb = gl.createFramebuffer();
       if (!fb) throw new Error('createFramebuffer failed');
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      if (linear && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        gl.deleteFramebuffer(fb); gl.deleteTexture(tex);
+        throw Error('Incomplete RGBA16F framebuffer');
+      }
       return { fb, tex };
     };
     while (fbos.length < count) fbos.push(make());
@@ -85,9 +103,29 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     gl.vertexAttribPointer(aTex, 2, gl.FLOAT, false, 16, 8);
   };
 
-  const upload = (tex: WebGLTexture, unit: number, src: TexImageSource) => uploadTexture(gl, tex, unit, src);
+  const upload = (tex: WebGLTexture, unit: number, src: TexImageSource) => {
+    if (!linear) return uploadTexture(gl, tex, unit, src);
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  };
 
   const setUniform = (prog: WebGLProgram, name: string, v: UniformValue) => setGlUniform(gl, prog, name, v);
+  const drawTexture = (frag: string, tex: WebGLTexture, uniform: string, value: number) => {
+    const prog = getProgram(frag);
+    gl.useProgram(prog); bindQuad(prog);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(gl.getUniformLocation(prog, 'u_input'), 0);
+    setUniform(prog, uniform, value);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
+  const present = (tex: WebGLTexture, premultiplied = false) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    drawTexture(presentFrag, tex, 'u_premultiplied', Number(premultiplied));
+  };
 
   // ── 3D LUT texture (source $Ne/uJ): with OES_texture_float_linear using RGB32F+FLOAT,
   // Otherwise, return to RGB8(float→u8);UNPACK_ALIGNMENT=1(33 lines of RGB are not 4 aligned),LINEAR,
@@ -151,10 +189,13 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     incoming: WebGLTexture,
     progress: number,
     extra?: Record<string, UniformValue>,
+    outputIndex = 0,
+    display = true,
   ) => {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const target = linear ? ensureFbos(outputIndex + 1)[outputIndex] : null;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target?.fb ?? null);
     gl.viewport(0, 0, canvas.width, canvas.height);
-    const prog = getProgram(frag);
+    const prog = getProgram(linear && frag === dissolve ? linearDissolve : frag);
     gl.useProgram(prog);
     bindQuad(prog);
 
@@ -176,6 +217,8 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (target && display) present(target.tex);
+    return target?.tex;
   };
 
   const renderFxPassesToTexture = (
@@ -236,7 +279,7 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     const target = ensureFbos(targetIndex + 1)[targetIndex];
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
     gl.viewport(0, 0, canvas.width, canvas.height);
-    const prog = getProgram(SOURCE_OPACITY_FRAG);
+    const prog = getProgram(linear ? linearOpacity : SOURCE_OPACITY_FRAG);
     gl.useProgram(prog);
     bindQuad(prog);
     gl.activeTexture(gl.TEXTURE0);
@@ -258,6 +301,38 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
 
   return {
     canvas,
+    colorPipeline: linear ? 'linear-f32' : 'srgb-legacy',
+    renderLayers(layers) {
+      assertContextAvailable();
+      if (!linear) throw Error('Linear raster compositor unavailable');
+      const target = ensureFbos(1)[0];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      try {
+        for (const layer of layers) {
+          gl.disable(gl.BLEND);
+          upload(texFx, 0, layer.source);
+          let tex = renderFxPassesToTexture(layer.passes ?? [], texFx, 1);
+          let opacity = layer.opacity;
+          const tr = layer.transition;
+          if (tr) {
+            const offset = 1 + (layer.passes?.length ?? 0);
+            const outgoing = applySourceOpacity(tex, offset, opacity);
+            upload(texIn, 1, tr.incoming.source);
+            const filtered = renderFxPassesToTexture(tr.incoming.passes ?? [], texIn, offset + 1);
+            const end = offset + 1 + (tr.incoming.passes?.length ?? 0);
+            const incoming = applySourceOpacity(filtered, end, tr.incoming.opacity);
+            tex = drawTransitionFromTextures(tr.frag, outgoing, incoming, tr.progress, tr.uniforms, end + 1, false)!;
+            opacity = 1;
+          }
+          gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.enable(gl.BLEND);
+          drawTexture(layerFrag, tex, 'u_opacity', Math.max(0, Math.min(1, opacity)));
+        }
+      } finally { gl.disable(gl.BLEND); }
+      present(target.tex, true);
+    },
     render(frag, outgoing, incoming, progress, extra) {
       assertContextAvailable();
       upload(texOut, 0, outgoing);
@@ -300,10 +375,16 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
         compositedIncoming,
         progress,
         extra,
+        opacityOffset + 2,
       );
     },
     renderFx(frag, input, extra, lut3d) {
       assertContextAvailable();
+      if (linear) {
+        upload(texFx, 0, input);
+        present(renderFxPassesToTexture([{ frag, uniforms: extra, lut3d }], texFx, 0));
+        return;
+      }
       const prog = getProgram(frag);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.useProgram(prog);
@@ -329,6 +410,11 @@ export function createGlRuntime(canvas: HTMLCanvasElement): GlRuntime {
     renderFxChain(passes, input) {
       assertContextAvailable();
       if (passes.length === 0) return;
+      if (linear) {
+        upload(texFx, 0, input);
+        present(renderFxPassesToTexture(passes, texFx, 0));
+        return;
+      }
       const rt = ensureFbos(Math.max(0, passes.length - 1));
       // upload the source once (flip: DOM sources are top-down)
       gl.activeTexture(gl.TEXTURE0);

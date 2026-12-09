@@ -1,0 +1,2 @@
+// GENERATED from src/gl/shaders/linear-layer.frag by scripts/sync-shader-sources.mjs — do not edit.
+export default "#version 300 es\nprecision highp float;\nin vec2 v_texCoord;\nuniform sampler2D u_input;\nuniform float u_opacity;\nout vec4 fragColor;\nvoid main() {\n  vec4 value = texture(u_input, v_texCoord);\n  float alpha = value.a * u_opacity;\n  fragColor = vec4(value.rgb * alpha, alpha);\n}\n";

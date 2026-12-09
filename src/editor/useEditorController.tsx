@@ -129,7 +129,8 @@ function buildEditorWorkspaceViewProps(
     // Restoring a version here originates in the editor's history dialog, not an AI tool.
     versionHistory: showVersions ? { projectId: project.id, currentDoc: doc, onRestore: (d) => { commands.applyDoc(d); setShowVersions(false); }, onClose: () => setShowVersions(false) } : null,
     shortcutsDialog: showShortcuts ? { onClose: () => setShowShortcuts(false) } : null,
-    settingsDialog: showSettings ? { onClose: () => { setShowSettings(false); setSettingsRoute(undefined); }, initialVendor: settingsRoute } : null,
+    settingsDialog: showSettings ? { onClose: () => { setShowSettings(false); setSettingsRoute(undefined); },
+      initialVendor: settingsRoute, projectCommands: commands } : null,
     chatPanel: { ctx: agentCtx, projectId: project.id, collapsed: chatCollapsed, onToggleCollapse: ui.chatToggle, onPreviewState: setPreviewState, seed: chatSeed, creativeMode, onCreativeModeChange: changeCreativeMode, onImportMedia: importToPool, onOpenSettings: ui.openSettings },
     chatCollapsed,
     onResizeChat: panelLayout.resizeChat,

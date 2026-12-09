@@ -64,6 +64,23 @@ export function easeProgress(p: number, easing: KeyframeEasing | undefined): num
   return bez(cp[1], cp[3], solveBezierT(c, cp[0], cp[2]));
 }
 
+/** Subtract on the tick clock before conversion; nearby keys can share the
+ * same Number representation when their absolute ticks exceed 2^53. */
+export function sampleTickKeyframes(
+  keys: readonly { tick: bigint; value: number; easing?: KeyframeEasing }[], tick: bigint,
+): number {
+  const first = keys[0];
+  if (!first || tick <= first.tick) return first?.value ?? 0;
+  for (let i = 1; i < keys.length; i++) {
+    const b = keys[i], a = keys[i - 1];
+    if (tick <= b.tick) {
+      const p = Number(tick - a.tick) / Number(b.tick - a.tick);
+      return a.value + (b.value - a.value) * easeProgress(p, a.easing);
+    }
+  }
+  return keys[keys.length - 1].value;
+}
+
 /**
  * Value at an item-local frame. Holds the first/last value outside the keyframe
  * span; interpolates inside by the LEFT keyframe's easing (segment easing).

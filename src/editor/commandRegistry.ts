@@ -13,9 +13,11 @@ import { copyTranscriptIdentity } from '../transcript/identity.js';
 import { sourceRevisionOf } from './mediaSourceRevision.js';
 import { trackKind } from './timelineTypes.js';
 import { framePositionToTick } from './ticks.js';
+import { normalizeColorPipeline, projectColorPipeline, type ColorPipeline } from '../gl/colorPipeline.js';
 
 type ItemTarget = { trackId: string; itemId: string };
 type Fields = {
+  setColorPipeline: { colorPipeline: ColorPipeline };
   add: ItemTarget & { assetId: string; startTick: TickString; durationTicks: TickString; srcInTick: TickString };
   'tl.rename': { name: string };
   'track.create': { trackId: string; kind: TrackKind };
@@ -29,7 +31,7 @@ type Fields = {
 };
 type Name = keyof Fields;
 export type ContentCommand<K extends Name = Name> = {
-  [P in K]: { type: P; timelineId: string } & Fields[P]
+  [P in K]: { type: P } & (P extends 'setColorPipeline' ? { timelineId?: never } : { timelineId: string }) & Fields[P]
 }[K];
 
 export function requireId(value: unknown, field: string): asserts value is string {
@@ -77,7 +79,7 @@ function onTimeline<K extends Name>(
   fn: (timeline: Timeline, cmd: ContentCommand<K>, doc: ProjectDoc) => Timeline,
 ): Handler<K> {
   return (doc, cmd) => {
-    const before = targetTimeline(doc, cmd.timelineId);
+    const before = targetTimeline(doc, cmd.timelineId ?? '');
     const after = fn(before, cmd, doc);
     return after === before ? doc : { ...doc, timelines: doc.timelines.map(t => t === before ? after : t) };
   };
@@ -88,6 +90,10 @@ function checkRipple(ripple: boolean | undefined) {
 }
 
 export const commandRegistry: Registry = Object.freeze({
+  setColorPipeline: (doc, cmd) => {
+    const colorPipeline = normalizeColorPipeline(cmd.colorPipeline);
+    return projectColorPipeline(doc) === colorPipeline ? doc : { ...doc, colorPipeline };
+  },
   add: onTimeline<'add'>((t, c, doc) => {
     requireTrack(t, c.trackId);
     requireId(c.itemId, 'itemId');
