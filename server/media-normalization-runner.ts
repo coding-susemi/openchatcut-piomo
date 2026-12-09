@@ -140,13 +140,70 @@ function acceptedResult(options: NormalizeMediaFileOptions, meta: ProbeMeta): No
   };
 }
 
-async function publishNormalized(inputPath: string, outputPath: string, tempPath: string, signal?: AbortSignal) {
-  if (await resolveNormalizeTargetKey(inputPath) === await resolveNormalizeTargetKey(outputPath)) {
-    throw new Error('preserved normalization requires a separate output path');
-  }
+async function publishSamePath(
+  inputPath: string,
+  tempPath: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const backup = `${inputPath}.bak-norm`;
+  await unlink(backup).catch(() => {});
   throwIfNormalizationAborted(signal);
-  await rename(tempPath, outputPath);
-  return outputPath;
+  await rename(inputPath, backup);
+  try {
+    throwIfNormalizationAborted(signal);
+    await rename(tempPath, inputPath);
+    throwIfNormalizationAborted(signal);
+    await unlink(backup).catch(() => {});
+    return inputPath;
+  } catch (error) {
+    await unlink(inputPath).catch(() => {});
+    await rename(backup, inputPath).catch(() => {});
+    throw error;
+  }
+}
+
+async function publishNewPath(
+  inputPath: string,
+  outputPath: string,
+  tempPath: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const backup = `${inputPath}.bak-norm`;
+  await unlink(backup).catch(() => {});
+  await unlink(outputPath).catch(() => {});
+  throwIfNormalizationAborted(signal);
+  await rename(inputPath, backup);
+  try {
+    throwIfNormalizationAborted(signal);
+    await rename(tempPath, outputPath);
+    throwIfNormalizationAborted(signal);
+    await unlink(backup).catch(() => {});
+    return outputPath;
+  } catch (error) {
+    await unlink(outputPath).catch(() => {});
+    await rename(backup, inputPath).catch(() => {});
+    throw error;
+  }
+}
+
+async function publishNormalized(
+  inputPath: string,
+  outputPath: string,
+  tempPath: string,
+  preserveInput: boolean,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (preserveInput) {
+    if (await resolveNormalizeTargetKey(inputPath) === await resolveNormalizeTargetKey(outputPath)) {
+      throw new Error('preserved normalization requires a separate output path');
+    }
+    throwIfNormalizationAborted(signal);
+    await rename(tempPath, outputPath);
+    return outputPath;
+  }
+  return outputPath === inputPath || basename(outputPath) === basename(inputPath)
+    ? publishSamePath(inputPath, tempPath, signal)
+    : publishNewPath(inputPath, outputPath, tempPath, signal);
 }
 
 async function refreshNormalizedR2(
@@ -229,7 +286,7 @@ async function encodePlannedMedia(
 }
 
 async function cacheForPlan(options: NormalizeMediaFileOptions, plan: NormalizePlan, output: string) {
-  if (output === options.inputPath || !plan.reason) return { reused: false };
+  if (!options.preserveInput || output === options.inputPath || !plan.reason) return { reused: false };
   const key = await normalizeCacheKey(options.inputPath, plan);
   const reused = await reusableNormalizeCache(options.inputPath, output, key, plan, options.signal);
   return { key, reused };
@@ -243,7 +300,7 @@ export interface NormalizeMediaPreview extends NormalizationInfo {
 
 /** Read-only explanation; execution repeats both planning and admission under its permit. */
 export async function previewNormalizeMediaFile(options: NormalizeMediaFileOptions): Promise<NormalizeMediaPreview> {
-  const output = options.outputPath ?? resolveNormalizeOutputPath(options.inputPath, true);
+  const output = options.outputPath ?? resolveNormalizeOutputPath(options.inputPath);
   const plan = await createNormalizePlan(options);
   const cache = await cacheForPlan(options, plan, output);
   const info = { ...plan.info, reused: cache.reused, estimatedAdditionalBytes: cache.reused ? 0 : plan.info.estimatedAdditionalBytes };
@@ -260,7 +317,7 @@ export async function previewNormalizeMediaFile(options: NormalizeMediaFileOptio
 export async function normalizeMediaFile(
   options: NormalizeMediaFileOptions,
 ): Promise<NormalizeMediaFileResult> {
-  const outputPath = options.outputPath ?? resolveNormalizeOutputPath(options.inputPath, true);
+  const outputPath = options.outputPath ?? resolveNormalizeOutputPath(options.inputPath);
   const admission = options.admission ?? normalizeAdmission;
   let release: ReleaseNormalizePermit | undefined;
   let tempPath: string | undefined;
@@ -279,7 +336,7 @@ export async function normalizeMediaFile(
     await encodePlannedMedia(options, plan, outputPath, tempPath);
     if (cache.key) await assertNormalizeSourceUnchanged(options.inputPath, cache.key, plan);
     const finalPath = await publishNormalized(
-      options.inputPath, outputPath, tempPath, options.signal,
+      options.inputPath, outputPath, tempPath, options.preserveInput === true, options.signal,
     );
     tempPath = undefined;
     await refreshNormalizedR2(finalPath, options);
