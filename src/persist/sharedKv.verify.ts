@@ -397,7 +397,7 @@ try {
     assert.equal(opened.status, 'ok', 'the recovered legacy project opens through the real editor load boundary');
     if (opened.status === 'ok') {
       assert.equal(opened.doc.version, CURRENT_PROJECT_VERSION);
-      assert.deepEqual(migrationSteps, [1, 2]);
+      assert.deepEqual(migrationSteps, [1, 2, 3], 'v1 -> v2 -> v3 -> v8');
       assert.deepEqual(opened.doc, expectedMigrated);
       assert.deepEqual(Reflect.get(opened.doc, 'unknown'), { retained: true });
       assert.deepEqual(Reflect.get(opened.doc.assets[0]!, 'unknownAsset'), { retained: true });

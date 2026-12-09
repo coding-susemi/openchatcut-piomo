@@ -2,7 +2,7 @@ import type { TimelineState } from './types';
 import { selectedIdsOf } from './types';
 import { fitTimelineItems } from './clipFit';
 import { itemTickWindow, reconcileEditedTicks } from './reducerTickTiming';
-import { framePositionToTick, frameRateFromFps, nearestFrame, TickError } from './ticks';
+import { framePositionToTick, frameRateFromFps, TickError } from './ticks';
 import { reconcileTransitions } from './transitionReconcile';
 import { introducesTrackOverlap } from './trackCollision';
 import { removeItemsWithGroups } from './linkGroups';
@@ -49,12 +49,6 @@ function applyAction(s: TimelineState, a: Action): TimelineState {
       const clock = frameRateFromFps(s.fps), w = itemTickWindow(item, clock);
       const cut = framePositionToTick(atFrame, clock);
       if (cut <= w.start || cut >= w.end) return s;
-      // A frame-only clip cannot represent an empty projected half. Check its
-      // edges without snapping the cut; tick-native clips can be just ticks long.
-      if (item.startTick === undefined && item.durationTicks === undefined) {
-        const frame = nearestFrame(cut, clock);
-        if (frame <= item.startFrame || frame >= item.startFrame + item.durationInFrames) return s;
-      }
       const [left, right] = splitTimelineItem(s, item, atFrame, a.newId);
       return remapSplitTimelineCaptionReferences({
         ...s,

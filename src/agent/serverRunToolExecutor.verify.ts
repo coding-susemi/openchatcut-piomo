@@ -3,17 +3,19 @@ import { setAgentAutoApply } from './approval-mode.ts';
 import { ToolActivation } from './tool-activation.ts';
 import { TOOL_SCHEMAS } from './tools.ts';
 import { projectServerRunToolResult } from './serverRunToolResult.ts';
-import {
-  ServerRunToolExecutor,
-  serverRunToolLockName,
-  withServerRunToolLock,
-} from './serverRunToolExecutor.ts';
+import { ServerRunToolExecutor, serverRunToolLockName, withServerRunToolLock } from './serverRunToolExecutor.ts';
 import { FakeLockManager, MemoryStorage } from './serverRunToolExecutor.verify-helpers.ts';
-import {
-  beginStoredToolAttempt,
-  readStoredServerRun,
-  saveStoredServerRun,
-} from './serverRunSessionStorage.ts';
+import { beginStoredToolAttempt, readStoredServerRun, saveStoredServerRun } from './serverRunSessionStorage.ts';
+import type { ProjectDoc } from '../editor/types.ts';
+// CommandV1 drafts require a valid v8 base document.
+const emptyDoc: ProjectDoc = {
+  version: 8, timebase: '254016000000', mediaFolders: [], assets: [],
+  activeTimelineId: 'tl-empty',
+  timelines: [{
+    id: 'tl-empty', order: 0, name: 'Empty', width: 1920, height: 1080, fps: 30,
+    items: [], selectedId: null, trackOrder: [],
+  }],
+};
 const projectId = 'project-lock';
 const runId = 'run-lock';
 const toolCallId = 'tool-lock';
@@ -206,7 +208,7 @@ const startExecutor = (
 ): void => {
   executor.start({
     capability: 'test-run-capability',
-    baseDoc: {} as never,
+    baseDoc: emptyDoc,
     activation,
     runId: currentRunId,
     abort: new AbortController(),
@@ -228,7 +230,7 @@ const recoveredActivationExecutor = new ServerRunToolExecutor(
 );
 recoveredActivationExecutor.start({
   capability: 'test-run-capability',
-  baseDoc: {} as never,
+  baseDoc: emptyDoc,
   activation: recoveredActivation,
   runId: recoveredActivationRun,
   abort: new AbortController(),
