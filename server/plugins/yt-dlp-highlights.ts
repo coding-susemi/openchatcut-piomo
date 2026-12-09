@@ -23,7 +23,7 @@ import {
 } from './yt-dlp-highlight-signals.ts';
 
 const SCAN_TIMEOUT_MS = 45_000;
-const SUBTITLE_LANGS = 'ko,en,live_chat';
+const SUBTITLE_LANGS = 'live_chat,ko,en';
 const MAX_CHAT_BYTES = 64 * 1024 * 1024;
 const MAX_CAPTION_BYTES = 16 * 1024 * 1024;
 const AUTO_AUTH_MISSING_MESSAGE = 'This video needs a YouTube sign-in. Install Firefox and sign in to YouTube once, or add a cookies.txt file; the next scan will use it automatically.';
@@ -58,6 +58,7 @@ export function buildHighlightScanArgs(input: HighlightScanArgsInput): string[] 
   const args = [
     '--no-playlist',
     '--no-warnings',
+    '--ignore-errors',
     '--skip-download',
     '--write-info-json',
     '--write-subs',
@@ -87,29 +88,46 @@ function titleFromInfo(info: Json): string {
   return typeof info.title === 'string' && info.title.trim() ? info.title.trim() : 'Untitled video';
 }
 
-export async function readHighlightSources(directory: string): Promise<ParsedHighlightSources> {
+export async function readHighlightSources(
+  directory: string,
+  options: { readonly allowMissingInfo?: boolean } = {},
+): Promise<ParsedHighlightSources> {
   const files = await readdir(directory).catch(() => [] as string[]);
   const infoName = files.find((name) => name.endsWith('.info.json'));
-  if (!infoName) throw new YtDlpHighlightError('yt-dlp produced no metadata for this video');
-  let info: Json | null = null;
-  try {
-    info = asObject(JSON.parse(await readFile(join(directory, infoName), 'utf8')));
-  } catch {
-    info = null;
-  }
-  if (!info) throw new YtDlpHighlightError('yt-dlp produced unreadable metadata for this video');
   const chatName = files.find((name) => name.endsWith('.live_chat.json'));
   const captionNames = files.filter((name) => /\.(vtt|srt)$/i.test(name));
+  let info: Json | null = null;
+  if (infoName) {
+    try {
+      info = asObject(JSON.parse(await readFile(join(directory, infoName), 'utf8')));
+    } catch {
+      info = null;
+    }
+  }
+  if (!info && !(options.allowMissingInfo && (chatName || captionNames.length > 0))) {
+    throw new YtDlpHighlightError(
+      infoName
+        ? 'yt-dlp produced unreadable metadata for this video'
+        : 'yt-dlp produced no metadata for this video',
+    );
+  }
   const captions = await Promise.all(
     captionNames.map((name) => readTextIfSmall(join(directory, name), MAX_CAPTION_BYTES)),
   );
+  const fallbackName = (chatName ?? captionNames[0] ?? '')
+    .replace(/\.(live_chat\.json|(?:[a-z]{2,3}(?:-[A-Za-z0-9]+)*\.)?(?:vtt|srt))$/i, '')
+    .trim();
   return {
-    title: titleFromInfo(info),
-    durationSeconds: finiteNumber(info.duration) ?? 0,
-    heatmap: Array.isArray(info.heatmap) ? info.heatmap : [],
+    title: info ? titleFromInfo(info) : (fallbackName || 'Untitled video'),
+    durationSeconds: info ? (finiteNumber(info.duration) ?? 0) : 0,
+    heatmap: info && Array.isArray(info.heatmap) ? info.heatmap : [],
     liveChat: chatName ? await readTextIfSmall(join(directory, chatName), MAX_CHAT_BYTES) : '',
     captions: captions.filter(Boolean),
   };
+}
+
+function hasAnyHighlightSignal(sources: ParsedHighlightSources): boolean {
+  return sources.heatmap.length > 0 || sources.liveChat.length > 0 || sources.captions.length > 0;
 }
 
 async function runScan(
@@ -143,6 +161,13 @@ async function runScan(
           : message,
         { cause: error },
       );
+    }
+    // yt-dlp can exit non-zero when one optional subtitle track hits HTTP 429
+    // after live_chat / primary captions already succeeded on disk. Keep any
+    // extracted lightweight signals before failing on stderr.
+    const partial = await readHighlightSources(directory, { allowMissingInfo: true }).catch(() => null);
+    if (partial && hasAnyHighlightSignal(partial)) {
+      return partial;
     }
     if (result.code !== 0) {
       const failure = ytDlpFailure(result.stderr, result.stdout);

@@ -143,11 +143,12 @@ const args = buildHighlightScanArgs({
   jsRuntime: 'C:\\node\\node.exe',
   remoteComponents: 'ejs:github',
 });
+assert.ok(args.includes('--ignore-errors'));
 assert.ok(args.includes('--skip-download'));
 assert.ok(args.includes('--write-subs'));
 assert.ok(args.includes('--write-auto-subs'));
 assert.ok(args.includes('--write-info-json'));
-assert.equal(args[args.indexOf('--sub-langs') + 1], 'ko,en,live_chat');
+assert.equal(args[args.indexOf('--sub-langs') + 1], 'live_chat,ko,en');
 assert.equal(args[args.indexOf('--sub-format') + 1], 'vtt/best');
 assert.ok(args.includes('--cookies') && args.includes('C:\\profile\\yt-cookies.txt'));
 assert.ok(args.includes('--js-runtimes') && args.includes('node:C:\\node\\node.exe'));
@@ -180,6 +181,21 @@ try {
   assert.ok(fromDisk.candidates!.length >= 2);
 } finally {
   rmSync(directory, { recursive: true, force: true });
+}
+
+const partialDirectory = mkdtempSync(join(tmpdir(), 'occ-yt-highlights-partial-'));
+try {
+  writeFileSync(join(partialDirectory, 'My Stream-abc.ko.vtt'), vtt);
+  const partialSources = await readHighlightSources(partialDirectory, { allowMissingInfo: true });
+  assert.equal(partialSources.title, 'My Stream-abc');
+  assert.equal(partialSources.captions.length, 1);
+  const partialSummary = summarizeHighlights(partialSources, {
+    padBeforeSeconds: 20, padAfterSeconds: 40, maxResults: 8,
+  });
+  assert.equal(partialSummary.ok, true);
+  assert.deepEqual(partialSummary.signalsUsed, ['captions']);
+} finally {
+  rmSync(partialDirectory, { recursive: true, force: true });
 }
 
 interface MockResponse {
