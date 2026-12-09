@@ -1,0 +1,10 @@
+# OpenChatCut Rust workspace for the FilmCraft architecture port.
+# Crates are added in later plan todos, so members stays empty here.
+[workspace]
+resolver = "3"
+members = []
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"

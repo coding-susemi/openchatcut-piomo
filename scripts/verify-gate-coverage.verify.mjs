@@ -99,11 +99,25 @@ const dataModules = new Set([
   'src/i18n/dict/ko/settings.ts', // Translation dictionary data, no application logic.
   'src/i18n/dict/th/settings.ts', // Translation dictionary data, no application logic.
 ]);
+// Production Rust sources under rust/ follow the same ceiling. Build output is
+// ignored by Git and tests are not production code, so rust/target/, any `tests`
+// path segment, and *_test.rs are out of scope.
+const isProductionRust = (file) => (
+  file.startsWith('rust/')
+  && file.endsWith('.rs')
+  && !file.startsWith('rust/target/')
+  && !file.split('/').includes('tests')
+  && !file.endsWith('_test.rs')
+);
+const isProductionSource = (file) => (
+  (/\.(?:tsx|mts|cjs|mjs|ts|js)$/.test(file)
+    && !/\.(?:verify|check|test|spec)(?:[.-])|\.d\.ts$/.test(file))
+  || isProductionRust(file)
+);
 const sourceFiles = [...new Set(execFileSync('git', [
   'ls-files', '--cached', '--others', '--exclude-standard', '-z',
 ], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean))].filter((file) => (
-  /\.(?:tsx|mts|cjs|mjs|ts|js)$/.test(file)
-  && !/\.(?:verify|check|test|spec)(?:[.-])|\.d\.ts$/.test(file)
+  isProductionSource(file)
   && !file.startsWith('.omo/')
   && !dataModules.has(file)
   && existsSync(join(root, file))
