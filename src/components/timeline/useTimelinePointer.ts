@@ -25,7 +25,7 @@ import { emitSelectionRef, resolveTimelinePick, type TimelinePickDrag } from '..
 import { hasOperationalTranscript } from '../../transcript/types';
 import { isWindowedMotionGraphic } from '../../editor/motionGraphicTime';
 import { SNAP_PX, type Drag, type DragMode, type EditMode } from './timelineUtil';
-import { commitTimelineDragGesture, predecessorRightEdge } from './timelineDragCommit';
+import { captureDragTarget, commitTimelineDragGesture, predecessorRightEdge, type DragTarget } from './timelineDragCommit';
 import { fineDragRate } from './timelineTickDrag';
 export { commitTimelineDragGesture } from './timelineDragCommit';
 
@@ -33,6 +33,34 @@ export interface PenDrag {
   itemId: string; prop: KeyframeProp; fromFrame: number; frame: number; value: number; easing?: KeyframeEasing;
   laneTop: number; laneHeight: number;
 }
+export function commitPenGesture(state: TimelineState, commands: EditorCommands, currentPen: PenDrag, frozen?: DragTarget) {
+  const item = state.items.find((candidate) => candidate.id === currentPen.itemId);
+  const original = item?.keyframes?.[currentPen.prop]?.find(
+    (keyframe) => keyframe.frame === currentPen.fromFrame,
+  );
+  if (item && original && (
+    original.frame !== currentPen.frame || original.value !== currentPen.value
+  )) {
+    const moved = upsertKeyframe(
+      (item.keyframes?.[currentPen.prop] ?? []).filter(
+        (keyframe) => keyframe.frame !== currentPen.fromFrame,
+      ),
+      currentPen.frame,
+      currentPen.value,
+      currentPen.easing,
+    );
+    if (frozen && (commands.commandRevision() !== frozen.snapshot.revision || !('id' in state) || state.id !== frozen.timelineId)) {
+      return;
+    }
+    return commands.replaceTimeline({
+      ...state,
+      items: state.items.map((candidate) => candidate.id === item.id
+        ? { ...candidate, keyframes: { ...candidate.keyframes, [currentPen.prop]: moved } }
+        : candidate),
+    }, frozen?.snapshot.revision, frozen?.timelineId);
+  }
+}
+
 export interface Marquee { x0: number; y0: number; x1: number; y1: number; additive: boolean }
 export interface TimelineMarqueeSelection {
   itemIds: string[];
@@ -98,7 +126,9 @@ export function useTimelinePointer(deps: PointerDeps) {
   const pendingMove = useRef<{ clientX: number; clientY: number } | null>(null);
   const pointerMoveRaf = useRef(0);
   const fineTrimActive = useRef(false);
+  const frozenTarget = useRef<DragTarget | undefined>(undefined);
   const pendingRate = useRef<{ abort: AbortController; value?: number; ready: Promise<number | null> } | null>(null);
+  const penTarget = useRef<DragTarget | undefined>(undefined);
   const currentItems = useRef(state.items);
   useEffect(() => { currentItems.current = state.items; }, [state.items]);
   useEffect(() => () => pendingRate.current?.abort.abort(), []);
@@ -131,6 +161,7 @@ export function useTimelinePointer(deps: PointerDeps) {
 
   const startDrag = (e: React.PointerEvent, id: string, mode: DragMode, baseStart: number, baseDur: number, baseTrack: TrackId, baseSrcIn = 0) => {
     if (state.tracks?.[baseTrack]?.locked) return;
+    frozenTarget.current = captureDragTarget(state, commands);
     const wasSelected = isItemSelected(state, id);
     const additive = e.metaKey || e.ctrlKey;
     const resolvedSelection = resolveItemDragSelection(
@@ -372,33 +403,20 @@ export function useTimelinePointer(deps: PointerDeps) {
     }
     const currentPen = penDragRef.current;
     if (currentPen) {
-      const item = state.items.find((candidate) => candidate.id === currentPen.itemId);
-      const original = item?.keyframes?.[currentPen.prop]?.find(
-        (keyframe) => keyframe.frame === currentPen.fromFrame,
-      );
-      if (item && original && (
-        original.frame !== currentPen.frame || original.value !== currentPen.value
-      )) {
-        const moved = upsertKeyframe(
-          (item.keyframes?.[currentPen.prop] ?? []).filter(
-            (keyframe) => keyframe.frame !== currentPen.fromFrame,
-          ),
-          currentPen.frame,
-          currentPen.value,
-          currentPen.easing,
-        );
-        commands.applyState({
-          ...state,
-          items: state.items.map((candidate) => candidate.id === item.id
-            ? { ...candidate, keyframes: { ...candidate.keyframes, [currentPen.prop]: moved } }
-            : candidate),
-        });
-      }
+      commitPenGesture(state, commands, currentPen, penTarget.current);
       setPenDrag(null);
       return;
     }
     const currentDrag = dragRef.current;
     if (!currentDrag) return;
+    const target = frozenTarget.current;
+    if (target) {
+      const current = captureDragTarget(state, commands);
+      if (target.timelineId !== current?.timelineId || target.snapshot.revision !== current.snapshot.revision) {
+        cancelPointerGesture();
+        return;
+      }
+    }
     if (currentDrag.mode === 'move') {
       if (onDropSelectionToChat && isOverChatComposer?.(event.clientX, event.clientY)) {
         onDropSelectionToChat(dragSelectionRef.current);
@@ -412,6 +430,11 @@ export function useTimelinePointer(deps: PointerDeps) {
         && trackKind(state, currentDrag.targetTrack) === trackKind(state, currentDrag.baseTrack)
         && !state.tracks?.[currentDrag.targetTrack]?.locked;
       const track = validTrack ? currentDrag.targetTrack : currentDrag.baseTrack;
+      if (target && dragSelectionRef.current.itemIds.length === 1 && !dragSelectionRef.current.captionSelections.length) {
+        void commitTimelineDragGesture(state, commands, currentDrag, editMode, undefined, undefined, target);
+        cancelPointerGesture();
+        return;
+      }
       const next = moveTimelineSelectionByDelta(
         state,
         dragSelectionRef.current.itemIds,
@@ -419,17 +442,17 @@ export function useTimelinePointer(deps: PointerDeps) {
         currentDrag.deltaF,
         track !== currentDrag.baseTrack ? { from: currentDrag.baseTrack, to: track } : null,
       );
-      if (next !== state) commands.applyState(next);
+      if (next !== state) commands.replaceTimeline(next, target?.snapshot.revision, target?.timelineId);
     } else {
       const pixels = fineTrimActive.current ? event.clientX - currentDrag.startX : undefined;
       const probe = pendingRate.current;
       if (pixels !== undefined && probe) {
         void probe.ready.then(hz => {
           if (hz && !probe.abort.signal.aborted && currentItems.current === state.items) {
-            commitTimelineDragGesture(state, commands, currentDrag, editMode, pixels, hz);
+            void commitTimelineDragGesture(state, commands, currentDrag, editMode, pixels, hz, target);
           }
         });
-      } else commitTimelineDragGesture(state, commands, currentDrag, editMode, pixels);
+      } else void commitTimelineDragGesture(state, commands, currentDrag, editMode, pixels, undefined, target);
     }
     snapHold.current = null;
     gestureSnapPoints.current = [];
@@ -442,7 +465,7 @@ export function useTimelinePointer(deps: PointerDeps) {
     drag,
     dragSelection: dragSelectionRef.current,
     penDrag,
-    setPenDrag,
+    setPenDrag: (next: PenDrag) => { penTarget.current = captureDragTarget(state, commands); setPenDrag(next); },
     marquee,
     pickDrag,
     startDrag,

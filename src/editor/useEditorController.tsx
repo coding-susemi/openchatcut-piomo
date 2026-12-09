@@ -37,7 +37,7 @@ export interface EditorProps {
 
 function useEditorBaseStage({ initial, project }: EditorProps) {
   const t = useT();
-  const editor = useEditor(initial);
+  const editor = useEditor(initial, project.id);
   useAutoMusicAnalysis(editor.doc.assets);
   const selection = useEditorSelectionState(editor.state, editor.doc, editor.commands, project.id);
   return { ...editor, selection, t };
@@ -72,7 +72,8 @@ function useEditorUiStage(props: EditorProps, base: BaseStage, environment: Envi
   const { agent } = environment;
   const dialogs = useEditorWorkspaceDialogs({ projectId: props.project.id, doc, playerRef: agent.playerRef });
   const persistence = useEditorProjectPersistence({
-    projectId: props.project.id, doc, commands, stateRef: agent.stateRef, docRef: agent.docRef,
+    projectId: props.project.id, doc: base.contentDoc, activeTimelineId: doc.activeTimelineId,
+    content: base.content, commands, stateRef: agent.stateRef, docRef: agent.docRef,
     playerRef: agent.playerRef, flushBeforeLeaveRef: agent.flushBeforeLeaveRef,
     ensureGenerationSavedRef: agent.ensureGenerationSavedRef, onHome: props.onHome,
   });
@@ -125,6 +126,7 @@ function buildEditorWorkspaceViewProps(
     topBar: { projectId: project.id, projectName: project.name, exporting: activeExportJobs > 0, exportJobCount: activeExportJobs, canUndo, canRedo, onHome: handleHome, onRename, onResumeGeneration: resumeGeneration },
     exportDialog: exportOpen ? { state, project: doc, projectId: project.id, projectName: project.name, exportJobs, onClose: () => setExportOpen(false) } : null,
     designStylePanel: showDesign ? { style: doc.designStyle, onApply: commands.setDesignStyle, onClose: () => setShowDesign(false) } : null,
+    // Restoring a version here originates in the editor's history dialog, not an AI tool.
     versionHistory: showVersions ? { projectId: project.id, currentDoc: doc, onRestore: (d) => { commands.applyDoc(d); setShowVersions(false); }, onClose: () => setShowVersions(false) } : null,
     shortcutsDialog: showShortcuts ? { onClose: () => setShowShortcuts(false) } : null,
     settingsDialog: showSettings ? { onClose: () => { setShowSettings(false); setSettingsRoute(undefined); }, initialVendor: settingsRoute } : null,

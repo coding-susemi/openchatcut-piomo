@@ -11,7 +11,7 @@ import { CURRENT_PROJECT_VERSION } from '../../../shared/project-version';
 // action: get / list_assets / apply / copy_assets / save.
 // Semantics: Before applying, list_assets determines "apply existing vs regenerated".
 // save: Package and save the current project as a template.
-// apply is submitted atomically in a single step via ctx.commands.applyDoc, forming a reversible change to the entire timeline.
+// apply is submitted atomically in a single step via ctx.commands.replaceDocument, forming a reversible change to the entire timeline.
 
 type Args = Record<string, unknown>;
 export interface ExactTemplatePlacement {
@@ -217,7 +217,7 @@ export function applyPlacement(active: Timeline, tplActive: Timeline, keptItems:
   };
 }
 
-/** Merge the template into the current project and produce a complete ProjectDoc (hand it to applyDoc for atomic submission).*/
+/** Merge the template into the current project and produce a complete ProjectDoc (hand it to replaceDocument for atomic submission).*/
 function mergeTemplate(current: ProjectDoc, tpl: ProjectTemplate, placement: TemplatePlacement, omit: Set<string>): ProjectDoc {
   const tplDoc = tpl.doc;
   // Skipped assets → their src collection, used to skip fragments that reference them
@@ -331,7 +331,7 @@ export async function execTemplateTool(name: string, args: Args, ctx: AgentConte
       }
       const clean = migrateProjectDoc(merged);
       if (!clean) return { error: 'template produced an invalid project doc' };
-      ctx.commands.applyDoc(clean); // An atomic, undoable change to the entire timeline.
+      ctx.commands.replaceDocument(clean); // An atomic, undoable change to the entire timeline.
       return { ok: true, applied: true, templateId: id, placement };
     }
 
@@ -343,7 +343,7 @@ export async function execTemplateTool(name: string, args: Args, ctx: AgentConte
       const copied = copyTemplateAssets(ctx.getDoc(), tpl);
       const clean = migrateProjectDoc(copied.doc);
       if (!clean) return { error: 'template assets produced an invalid project doc' };
-      if (copied.assets.length) ctx.commands.applyDoc(clean);
+      if (copied.assets.length) ctx.commands.replaceDocument(clean);
       return { ok: true, templateId: id, assets: copied.assets };
     }
 

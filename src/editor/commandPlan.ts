@@ -1,7 +1,10 @@
+import { isProjectShape } from '../persist/migrations/normalize.js';
 import type { TranscriptWord } from '../transcript/types.js';
+import { commandHash } from './commandHash.js';
+import { sequenceGraphError } from './sequenceGraph.js';
 import { applyContent, requireId, targetTimeline, type ContentCommand } from './commandRegistry.js';
 import type { ProjectDoc } from './projectTypes.js';
-import { applySession, isSessionCommand, reconcileSession, type SessionCommand, type SessionState } from './sessionStore.js';
+import { initialSession, viewOf, applySession, isSessionCommand, reconcileSession, type SessionCommand, type SessionState } from './sessionStore.js';
 
 export interface ProjectSnapshot {
   readonly projectId: string;
@@ -11,9 +14,11 @@ export interface ProjectSnapshot {
 
 // History is project-scoped, not implicitly timeline-scoped.
 type HistoryCommand = { type: 'undo' } | { type: 'redo' };
-export type PlannedCommand = ContentCommand | SessionCommand | HistoryCommand;
-type Creates = 'track.create' | 'duplicate' | 'setItemTranscript';
+export type DocumentReplacement = { type: 'replaceDocument'; beforeDigest: string; doc: ProjectDoc };
+export type PlannedCommand = ContentCommand | SessionCommand | HistoryCommand | DocumentReplacement;
+type Creates = 'add' | 'track.create' | 'duplicate' | 'setItemTranscript';
 export type CommandInput = Exclude<PlannedCommand, { type: Creates }>
+  | (Omit<ContentCommand<'add'>, 'itemId'> & { itemId?: string })
   | (Omit<ContentCommand<'track.create'>, 'trackId'> & { trackId?: string })
   | (Omit<ContentCommand<'duplicate'>, 'newItemId'> & { newItemId?: string })
   | (Omit<ContentCommand<'setItemTranscript'>, 'words' | 'generationId'> & {
@@ -73,10 +78,20 @@ function canonical(value: unknown, parents = new Set<object>()): string {
   return json;
 }
 
-export async function payloadDigest({ commands, gestureId }: Payload): Promise<string> {
+function payloadJson({ commands, gestureId }: Payload) {
+  return canonical(gestureId === undefined ? { commands } : { commands, gestureId });
+}
+export const localPayloadDigest = (payload: Payload) => commandHash(payloadJson(payload));
+export function documentDigest(doc: ProjectDoc) {
+  // Legacy documents have optional undefined props. Use their persisted JSON
+  // representation; navigation/selection is a view, not a content precondition.
+  return commandHash(canonical(JSON.parse(JSON.stringify({ ...doc, activeTimelineId: '',
+    timelines: doc.timelines.map(t => ({ ...t, selectedId: null, selectedIds: [] })) }))));
+}
+export async function payloadDigest(payload: Payload): Promise<string> {
   // expectedRevision is a precondition, not part of the edit. A retry of the same
   // payload must receive its ORIGINAL receipt, even after intervening revisions.
-  const json = canonical(gestureId === undefined ? { commands } : { commands, gestureId });
+  const json = payloadJson(payload);
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(json));
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -119,7 +134,20 @@ export function stageCommands(doc: ProjectDoc, session: SessionState, commands: 
   for (const [i, cmd] of commands.entries()) {
     try {
       if (cmd.type === 'undo' || cmd.type === 'redo') continue; // bus owns the history
-      if (isSessionCommand(cmd)) {
+      if (cmd.type === 'replaceDocument') {
+        if (documentDigest(doc) !== cmd.beforeDigest) throw new Error('Replacement preimage mismatch');
+        const next = cmd.doc;
+        if (!isProjectShape(next) || 'commandHistory' in next || next.version !== doc.version || !Array.isArray(next.assets) || !Array.isArray(next.mediaFolders)
+          || !Array.isArray(next.timelines) || !next.timelines.length
+          || next.timelines.some(t => !t.id || !Array.isArray(t.items) || new Set(t.items.map(i => i.id)).size !== t.items.length)
+          || new Set(next.timelines.map(t => t.id)).size !== next.timelines.length
+          || !next.timelines.some(t => t.id === next.activeTimelineId) || sequenceGraphError(next)) throw new Error('Invalid replacement document');
+        doc = next;
+        const previous = reconcileSession(session, next), imported = initialSession(next);
+        const views = { ...previous.views };
+        for (const t of next.timelines) views[t.id] = { ...viewOf(previous, t.id), selectedIds: viewOf(imported, t.id).selectedIds };
+        session = { activeTimelineId: next.activeTimelineId, views };
+      } else if (isSessionCommand(cmd)) {
         session = applySession(session, targetTimeline(doc, cmd.timelineId), cmd);
       } else {
         doc = applyContent(doc, cmd);
@@ -136,6 +164,7 @@ function allocate(c: CommandInput, fresh: (kind: string) => string): PlannedComm
   // Only absent IDs are generated; an explicitly invalid ID must fail validation.
   const id = (provided: string | undefined, kind: string) => provided === undefined ? fresh(kind) : provided;
   switch (c.type) {
+    case 'add': return { ...c, itemId: id(c.itemId, 'item') };
     case 'track.create': return { ...c, trackId: id(c.trackId, 'track') };
     case 'duplicate': return { ...c, newItemId: id(c.newItemId, 'item') };
     case 'setItemTranscript': return {
@@ -147,9 +176,9 @@ function allocate(c: CommandInput, fresh: (kind: string) => string): PlannedComm
 }
 
 /** Plan against a captured project snapshot. Neither retries nor replay re-plan. */
-export async function plan(
+function prepare(
   snapshot: ProjectSnapshot, input: CommandInput | readonly CommandInput[], options: PlanOptions = {},
-): Promise<CommandV1> {
+) {
   requireId(snapshot.projectId, 'projectId');
   checkRevision(snapshot.revision);
   const expectedRevision = options.expectedRevision === undefined ? snapshot.revision : options.expectedRevision;
@@ -163,5 +192,13 @@ export async function plan(
   const commands = drafts.map(c => allocate(c, fresh));
   stageCommands(snapshot.doc, { activeTimelineId: snapshot.doc.activeTimelineId, views: {} }, commands);
   const payload = { commands, ...(options.gestureId === undefined ? {} : { gestureId: options.gestureId }) };
-  return { version: 1, projectId: snapshot.projectId, commandId, expectedRevision, ...payload, payloadDigest: await payloadDigest(payload) };
+  return { version: 1 as const, projectId: snapshot.projectId, commandId, expectedRevision, ...payload };
+}
+export async function plan(...args: Parameters<typeof prepare>): Promise<CommandV1> {
+  const cmd = prepare(...args);
+  return { ...cmd, payloadDigest: await payloadDigest(cmd) };
+}
+export function planLocal(...args: Parameters<typeof prepare>): CommandV1 {
+  const cmd = prepare(...args);
+  return { ...cmd, payloadDigest: localPayloadDigest(cmd) };
 }

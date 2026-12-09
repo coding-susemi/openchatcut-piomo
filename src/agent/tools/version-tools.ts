@@ -71,7 +71,7 @@ export async function execVersionTool(name: string, args: Args, ctx: AgentContex
         };
       }
       const before = ctx.getDoc();
-      ctx.commands.applyDoc(version.doc);
+      ctx.commands.replaceDocument(version.doc);
       return {
         ok: true,
         restored: slimVersion(version),

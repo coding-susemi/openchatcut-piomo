@@ -8,11 +8,11 @@ import {
 } from './tool-catalog-generation.ts';
 
 const outputUrl = new URL('../../assets/agent/openchatcut-tool-schemas.json', import.meta.url);
-const content = `${JSON.stringify({
-  version: 1,
-  edit: await serverToolCatalogForGeneration(TOOL_SCHEMAS),
-  ask: await serverToolCatalogForGeneration(ASK_MODE_TOOL_SCHEMAS),
-}, null, 2)}\n`;
+// Keep generated diffs local to changed schemas (one tool per line).
+const edit = await serverToolCatalogForGeneration(TOOL_SCHEMAS);
+const ask = await serverToolCatalogForGeneration(ASK_MODE_TOOL_SCHEMAS);
+const rows = (tools: typeof edit) => tools.map(tool => '    ' + JSON.stringify(tool)).join(',\n');
+const content = `{\n  "version": 1,\n  "edit": [\n${rows(edit)}\n  ],\n  "ask": [\n${rows(ask)}\n  ]\n}\n`;
 
 if (process.argv.includes('--check')) {
   const current = await readFile(outputUrl, 'utf8').catch(() => '');

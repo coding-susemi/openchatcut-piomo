@@ -95,5 +95,6 @@ export function planOverwrite(
     if (!next) return null;
     preview = next;
   }
+  // The editor's overwrite command commits its preview atomically; this is not an AI writer.
   return { actions: [{ type: 'setFullState', state: preview }], operations, preview };
 }

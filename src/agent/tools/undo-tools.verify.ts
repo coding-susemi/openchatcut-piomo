@@ -2,7 +2,7 @@ import { CURRENT_PROJECT_VERSION } from '../../../shared/project-version';
 // Runnable check: `npx tsx src/agent/tools/undo-tools.verify.ts`.
 import assert from 'node:assert/strict';
 import { execUndoTool, UNDO_TOOL_NAMES, UNDO_TOOL_SCHEMAS } from './undo-tools';
-import { historyReduce } from '../../editor/reduce';
+import { createEditorStore } from '../../editor/store';
 import type { AnyAction } from '../../editor/store';
 import type { ProjectDoc, Timeline, TimelineItem } from '../../editor/types';
 
@@ -34,13 +34,13 @@ const docOf = (items: TimelineItem[], activeTimelineId = 'tl1'): ProjectDoc => (
   const current = docOf([item('a', 0)]);
   const dispatched: AnyAction[] = [];
   const r = execUndoTool('undo_last_change', {
-    commands: { applyDoc: (d: ProjectDoc) => dispatched.push({ type: 'tl.setDoc', doc: d } as unknown as AnyAction) } as never,
+    commands: { replaceDocument: (d: ProjectDoc) => dispatched.push({ type: 'replaceDocument', doc: d } as unknown as AnyAction) } as never,
     getDoc: () => current,
     getUndoTarget: () => previous,
   }) as Record<string, unknown>;
   assert.equal(r.ok, true);
   assert.equal(dispatched.length, 1);
-  assert.equal((dispatched[0] as unknown as { type: string }).type, 'tl.setDoc');
+  assert.equal((dispatched[0] as unknown as { type: string }).type, 'replaceDocument');
   const restored = (dispatched[0] as unknown as { doc: ProjectDoc }).doc;
   assert.deepEqual(restored.timelines[0]!.items.map((i) => i.id), ['a', 'b']);
 }
@@ -50,7 +50,7 @@ const docOf = (items: TimelineItem[], activeTimelineId = 'tl1'): ProjectDoc => (
   const current = docOf([item('a', 0)]);
   const dispatched: ProjectDoc[] = [];
   const r = execUndoTool('redo_last_change', {
-    commands: { applyDoc: (d: ProjectDoc) => { dispatched.push(d); } } as never,
+    commands: { replaceDocument: (d: ProjectDoc) => { dispatched.push(d); } } as never,
     getDoc: () => current,
     getRedoTarget: () => redone,
   }) as Record<string, unknown>;
@@ -60,7 +60,7 @@ const docOf = (items: TimelineItem[], activeTimelineId = 'tl1'): ProjectDoc => (
 }
 
 {
-  const guardCommands = { applyDoc: () => { throw new Error('must not edit'); } } as never;
+  const guardCommands = { replaceDocument: () => { throw new Error('must not edit'); } } as never;
   assert.match(
     (execUndoTool('undo_last_change', {
       commands: guardCommands, getDoc: () => docOf([]), getUndoTarget: () => null,
@@ -83,7 +83,7 @@ const docOf = (items: TimelineItem[], activeTimelineId = 'tl1'): ProjectDoc => (
 
 {
   const r = execUndoTool('undo_last_change', {
-    commands: { applyDoc: () => undefined } as never,
+    commands: { replaceDocument: () => undefined } as never,
     getDoc: () => docOf([], 'tl2'),
     getUndoTarget: () => docOf([], 'tl1'),
   }) as Record<string, unknown>;
@@ -92,16 +92,16 @@ const docOf = (items: TimelineItem[], activeTimelineId = 'tl1'): ProjectDoc => (
 
 {
   const base = docOf([item('a', 0)]);
-  let h = { past: [] as ProjectDoc[], present: base, future: [] as ProjectDoc[] };
+  const editor = createEditorStore(base, 'undo-test');
   const added = docOf([item('a', 0), item('b', 30)]);
-  h = historyReduce(h, { type: 'tl.setDoc', doc: added } as never);
-  assert.equal(h.past.length, 1);
-  h = historyReduce(h, { type: 'undo' });
-  assert.equal(h.future.length, 1, 'undo fills redo stack');
-  assert.deepEqual(h.future[0]!.timelines[0]!.items.map((i) => i.id), ['a', 'b']);
-  const redoTarget = h.future[0]!;
-  h = historyReduce(h, { type: 'tl.setDoc', doc: redoTarget } as never);
-  assert.deepEqual(h.present.timelines[0]!.items.map((i) => i.id), ['a', 'b'], 'agent-style redo via applyDoc');
+  editor.commands.replaceDocument(added);
+  assert.equal(editor.bus.historyDepth().undo, 1);
+  editor.commands.undo();
+  assert.equal(editor.bus.historyDepth().redo, 1, 'undo fills redo stack');
+  assert.deepEqual(editor.bus.getRedoTarget()!.timelines[0]!.items.map((i) => i.id), ['a', 'b']);
+  const redoTarget = editor.bus.getRedoTarget()!;
+  editor.commands.replaceDocument(redoTarget);
+  assert.deepEqual(editor.getSnapshot().timelines[0]!.items.map((i) => i.id), ['a', 'b'], 'agent-style redo via replaceDocument');
 }
 
 console.log('undo-tools.verify: ok (undo+redo proposal paths)');

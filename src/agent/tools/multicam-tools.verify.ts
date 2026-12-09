@@ -14,7 +14,7 @@ type ToolResult = Record<string, unknown>;
 type LiveEditor = {
   doc: ProjectDoc;
   projectId: string;
-  applyStateCalls: number;
+  replaceTimelineCalls: number;
   appliedState: TimelineState | null;
 };
 
@@ -143,12 +143,12 @@ async function runDeferredSync(
   const live: LiveEditor = {
     doc: projectDoc(),
     projectId: 'project-a',
-    applyStateCalls: 0,
+    replaceTimelineCalls: 0,
     appliedState: null,
   };
   const commands = {
-    applyState: (nextState: TimelineState) => {
-      live.applyStateCalls += 1;
+    replaceTimeline: (nextState: TimelineState) => {
+      live.replaceTimelineCalls += 1;
       live.appliedState = nextState;
       live.doc = {
         ...live.doc,
@@ -187,7 +187,7 @@ function assertRetryableStale(live: LiveEditor, result: ToolResult): void {
   assert.equal(result.stale, true);
   assert.equal(result.retryable, true);
   assert.equal(result.changed, false);
-  assert.equal(live.applyStateCalls, 0, 'stale completion must not call applyState');
+  assert.equal(live.replaceTimelineCalls, 0, 'stale completion must not call replaceTimeline');
   assert.match(String(result.message), /retry/i);
 }
 
@@ -236,7 +236,7 @@ try {
   const unchanged = await runDeferredSync();
   assert.equal(unchanged.result.ok, true, 'unchanged completion must succeed');
   assert.equal(unchanged.result.changed, true);
-  assert.equal(unchanged.live.applyStateCalls, 1, 'unchanged completion must apply exactly once');
+  assert.equal(unchanged.live.replaceTimelineCalls, 1, 'unchanged completion must apply exactly once');
   assert(unchanged.live.appliedState);
   assert.equal(unchanged.live.appliedState.items[1]?.startFrame, 0);
   assert.equal(typeof unchanged.result.groupId, 'string');

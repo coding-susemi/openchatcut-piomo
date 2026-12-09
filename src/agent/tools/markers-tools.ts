@@ -135,7 +135,7 @@ export function execMarkersTool(name: string, args: Args, ctx: AgentContext): un
   const state = draft.getState();
   const markers = state.markers ?? [];
   const timeline = { id: target.id, name: target.name };
-  const commit = () => ctx.commands.applyDoc({ ...draft.getDoc(), activeTimelineId: sourceDoc.activeTimelineId });
+  const commit = () => ctx.commands.replaceDocument({ ...draft.getDoc(), activeTimelineId: sourceDoc.activeTimelineId });
 
   switch (String(args.action ?? '')) {
     case 'list':

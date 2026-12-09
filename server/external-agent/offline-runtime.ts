@@ -1,3 +1,4 @@
+import { commandCheckpoint, hydrateCommandDocument } from '../../src/editor/commandPersistence.ts';
 import { randomUUID } from 'node:crypto';
 import {
   captureExternalToolActions,
@@ -66,6 +67,7 @@ export class OfflineExternalEditRuntime {
   private readonly catalogs: OfflineEditorCatalogs;
   private operationTail: Promise<void> = Promise.resolve();
   private expectedRevision: string;
+  private commandRevision: number;
   private baseDoc: OfflineStoredProject['doc'];
   private ownership: ProjectEditOwnershipClaim;
   private disposed = false;
@@ -80,7 +82,8 @@ export class OfflineExternalEditRuntime {
   ) {
     this.projectId = snapshot.projectId;
     this.expectedRevision = snapshot.revision;
-    this.baseDoc = snapshot.doc;
+    this.commandRevision = commandCheckpoint(snapshot.doc, snapshot.projectId)?.revision ?? 0;
+    this.baseDoc = hydrateCommandDocument(snapshot.doc);
     this.ownership = ownership;
     this.editorUrl = editorUrl;
     this.persistence = dependencies.persistence ?? DEFAULT_PERSISTENCE;
@@ -115,7 +118,7 @@ export class OfflineExternalEditRuntime {
     return new OfflineExternalEditRuntime(snapshot, claimed.claim, editorUrl, dependencies, catalogs);
   }
   binding(): OfflineEditorBinding {
-    return { mode: 'offline', projectId: this.projectId, baseRevision: this.expectedRevision };
+    return { mode: 'offline', projectId: this.projectId, baseRevision: this.expectedRevision, commandRevision: this.commandRevision };
   }
   async validateAvailability(): Promise<void> {
     return this.runExclusive(() => this.validateAvailabilityLocked());
@@ -130,6 +133,10 @@ export class OfflineExternalEditRuntime {
       try {
         await this.validateAvailabilityLocked();
         const args = { ...rawArgs };
+        if (name === 'edit_item' && args.expectedRevision !== undefined) {
+          if (args.expectedRevision !== this.commandRevision) throw new ExternalEditorCallError('stale', 'expectedRevision mismatch');
+          delete args.expectedRevision; // Checked against durable state, not the private draft clock.
+        }
         if (name === 'begin_edit_session') {
           return await this.begin(args.clientName, args.approvalMode, args.reuseExisting);
         }
@@ -187,7 +194,11 @@ export class OfflineExternalEditRuntime {
       );
     }
     this.ownership = renewed.claim;
-    this.baseDoc = renewed.doc;
+    const actualRevision = commandCheckpoint(renewed.doc, this.projectId)?.revision;
+    if (actualRevision !== undefined && actualRevision !== this.commandRevision) {
+      throw new ExternalEditorCallError('stale', 'Stored command revision changed');
+    }
+    this.baseDoc = hydrateCommandDocument(renewed.doc);
   }
 
   private async begin(
@@ -333,6 +344,7 @@ export class OfflineExternalEditRuntime {
     result: AppliedOfflineCommit,
   ): Promise<Record<string, unknown>> {
     this.expectedRevision = result.revision;
+    this.commandRevision = result.commandRevision ?? this.commandRevision + 1;
     this.ownership = result.ownership;
     this.baseDoc = draftDoc;
     let warning: string | undefined;
@@ -348,7 +360,7 @@ export class OfflineExternalEditRuntime {
     );
     const info = this.state.info(this.state.publishAppliedSession(state, applied).session, this.editorUrl);
     warning = await publishAppliedOfflineReview(run, proposalId, warning);
-    return warning ? { ...info, warning } : info;
+    return { ...info, ...(result.receipt ? { receipt: result.receipt } : {}), ...(warning ? { warning } : {}) };
   }
 
   private async commitReviewedDraft(
@@ -356,6 +368,7 @@ export class OfflineExternalEditRuntime {
     doc: OfflineStoredProject['doc'],
   ): Promise<OfflineProjectCommitResult> {
     return this.persistence.commitProject({
+      expectedCommandRevision: this.commandRevision,
       projectId: this.projectId,
       expectedRevision: this.expectedRevision,
       doc,

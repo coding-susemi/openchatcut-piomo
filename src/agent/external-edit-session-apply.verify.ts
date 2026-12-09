@@ -23,8 +23,9 @@ const deferredApplyRuntime = new ExternalBridgeRuntime(
   () => ({
     commands: {
       ...deferredApplyLive.commands,
-      applyDoc: (doc: typeof base) => {
+      replaceDocument: (doc: typeof base) => {
         deferredCommit = doc;
+        return makeDraft(base).commands.replaceDocument(doc);
       },
     },
     getState: deferredApplyLive.getState,
@@ -51,7 +52,7 @@ const deferredApplyRuntime = new ExternalBridgeRuntime(
 await deferredApplyRuntime.hydrate(await reviewedWithRun('runtime-project'));
 await deferredApplyRuntime.apply(new Set([0]));
 assert(deferredCommit, 'the UI command receives the committed document');
-deferredApplyLive.commands.applyDoc(deferredCommit);
+deferredApplyLive.commands.replaceDocument(deferredCommit);
 const deferredApplyInfo = await deferredApplyRuntime.execute(
   'get_edit_session',
   { editSessionId: reviewed.id },
@@ -161,7 +162,7 @@ assert.equal(failedSaveCount, 1);
 assert.equal(
   activeTimeline(failedSaveLive.getDoc()).width,
   1920,
-  'a failed document commit never reaches applyDoc',
+  'a failed document commit never reaches replaceDocument',
 );
 const failedSaveInfo = await failedSaveRuntime.execute(
   'get_edit_session',

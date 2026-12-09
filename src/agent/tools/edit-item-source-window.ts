@@ -1,6 +1,8 @@
 import type { MediaAsset, TimelineItem } from '../../editor/types';
 import { sourceFramesToTimelineFrames } from '../../editor/sourceLimit';
 import { hasOperationalTranscript } from '../../transcript/types';
+import { framePositionToTick, frameRateFromFps, legacyNumberRatio, secondsToTicks, toTickString } from '../../editor/ticks';
+import { timingPatch } from '../../editor/reducerTickTiming';
 
 type OpResult = Record<string, unknown>;
 type SourceBound = { value?: number; error?: string };
@@ -155,22 +157,29 @@ export function validateSourceWindow(
   }
   const assetFrames = asset.durationInFrames > 0 ? asset.durationInFrames : null;
   const startSec = start.value ?? 0;
-  const startFrameIn = Math.round(startSec * fps);
-  if (assetFrames !== null && startFrameIn >= assetFrames) {
-    return { error: `source start ${startSec}s is past the end of the asset (${(assetFrames / fps).toFixed(2)}s)` };
+  const rate = frameRateFromFps(fps);
+  const tickAt = (seconds: number) => {
+    const { num, den } = legacyNumberRatio(seconds);
+    return secondsToTicks(num, den);
+  };
+  const source = tickAt(startSec);
+  const limit = assetFrames === null ? null : framePositionToTick(assetFrames, rate);
+  if (limit !== null && source >= limit) {
+    return { error: `source start ${startSec}s is past the end of the asset (${(asset.durationInFrames / fps).toFixed(2)}s)` };
   }
   const endSec = end.value ?? (assetFrames !== null ? assetFrames / fps : undefined);
   if (endSec === undefined) return { error: 'a source end is required when the asset duration is unknown' };
-  if (endSec <= startSec) {
+  const until = end.value === undefined ? limit! : tickAt(end.value);
+  if (until <= source) {
     return { error: `source end ${endSec}s must be greater than source start ${startSec}s` };
   }
-  const endFrameIn = Math.max(startFrameIn + 1, Math.round(endSec * fps));
-  if (assetFrames !== null && endFrameIn > assetFrames) {
-    return { error: `source end ${endSec}s exceeds the asset length (${(assetFrames / fps).toFixed(2)}s)` };
+  if (limit !== null && until > limit) {
+    return { error: `source end ${endSec}s exceeds the asset length (${(asset.durationInFrames / fps).toFixed(2)}s)` };
   }
+  const mirror = timingPatch(0n, until - source, source, rate);
   return {
-    srcInFrame: startFrameIn,
-    durationInFrames: endFrameIn - startFrameIn,
+    srcInTick: toTickString(source), durationTicks: toTickString(until - source),
+    srcInFrame: mirror.srcInFrame, durationInFrames: mirror.durationInFrames,
     sourceRange: { startSeconds: startSec, endSeconds: endSec },
   };
 }

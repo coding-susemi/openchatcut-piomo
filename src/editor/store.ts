@@ -1,8 +1,12 @@
-import { useCallback, useMemo, useReducer, useRef } from 'react';
-import type { ProjectDoc, Timeline, TimelineState } from './types';
+import { commandCheckpoint, forgetCheckpoint, rememberCheckpoint } from './commandPersistence';
+import { documentWriter } from './commandDocument';
+import { useMemo, useState, useSyncExternalStore } from 'react';
+import type { ProjectDoc, TimelineState } from './types';
+import { createCommandBus, type CommandCheckpoint } from './commandBus';
+import { CommandStepError } from './commandPlan';
 import { activeEditorState } from './types';
 import type { AnyAction, ProjectDispatch } from './reduce';
-import { historyReduce, isHistoryControlAction, projectReduce } from './reduce';
+import { isHistoryControlAction, projectReduce } from './reduce';
 import { buildCommands } from './storeCommandBuilder';
 import type { EditorCommands } from './storeCommands';
 
@@ -12,49 +16,50 @@ export { reduce, projectReduce } from './reduce';
 export type { MediaRelinkResult } from './types';
 export type { AddSequenceResult, EditorCommands } from './storeCommands';
 
-export function useEditor(initial: ProjectDoc): {
-  /** the active timeline — what the composition/export/inspector operate on */
-  state: Timeline;
-  /** the whole project (all timelines + which is active) — persisted, tab bar */
-  doc: ProjectDoc;
-  commands: EditorCommands;
-  canUndo: boolean;
-  canRedo: boolean;
-  /** The complete project snapshot of the previous step (undo target), null if there is no history. Agent's "undo" tool
-   * Treat the proposal as an ordinary editor, rather than directly touching the history stack - the draft baseline will not become invalid.*/
-  getUndoTarget: () => ProjectDoc | null;
-  /** Next redo snapshot (future[0]), null when there is nothing to redo. Agent redo_last_change applies it via applyDoc. */
-  getRedoTarget: () => ProjectDoc | null;
-} {
-  const [h, dispatch] = useReducer(historyReduce, { past: [], present: initial, future: [] });
-  const doc = h.present;
-  // Timeline commands need the current project for timeline counts and ids;
-  // a ref keeps buildCommands' memo stable while reading live state.
-  const docRef = useRef(doc);
-  docRef.current = doc;
+/** Content observers must never receive a new document just because the selection changed.
+ * Keep a projected document for selection-aware tools and a separate root for persistence. */
+type EditorBus = ReturnType<typeof createCommandBus>;
+const owners = new WeakMap<EditorCommands, EditorBus>();
+export const editorCommandBus = (commands: EditorCommands) => owners.get(commands);
 
-  const commands = useMemo<EditorCommands>(() => buildCommands(dispatch, () => docRef.current), []);
-
-  const pastRef = useRef(h.past);
-  pastRef.current = h.past;
-  const futureRef = useRef(h.future);
-  futureRef.current = h.future;
-  const getUndoTarget = useCallback((): ProjectDoc | null => pastRef.current[pastRef.current.length - 1] ?? null, []);
-  const getRedoTarget = useCallback((): ProjectDoc | null => futureRef.current[0] ?? null, []);
-
-  // Stable identity while doc is unchanged — downstream [state] memos/effects
-  // must not re-fire on unrelated renders (e.g. hover state in the workspace).
-  const state = useMemo(() => activeEditorState(doc), [doc]);
-
-  return {
-    state,
-    doc,
-    commands,
-    canUndo: h.past.length > 0,
-    canRedo: h.future.length > 0,
-    getUndoTarget,
-    getRedoTarget,
+export function createEditorStore(initial: ProjectDoc, projectId: string, checkpoint?: CommandCheckpoint) {
+  if (checkpoint && checkpoint.projectId !== projectId) throw new Error('Wrong project checkpoint');
+  const bus = createCommandBus(checkpoint ?? commandCheckpoint(initial, projectId) ?? { projectId, doc: initial, revision: 0 });
+  let previousRoot: ProjectDoc | undefined;
+  const remember = () => {
+    if (previousRoot) forgetCheckpoint(previousRoot); // don't pin an unbounded chain through prior roots
+    const checkpoint = bus.checkpoint();
+    rememberCheckpoint(checkpoint);
+    previousRoot = checkpoint.doc;
   };
+  remember();
+  bus.subscribe(remember);
+  const commands = buildCommands(bus.dispatchLocal, bus.projectedDoc, documentWriter(bus));
+  owners.set(commands, bus);
+  const content = { getSnapshot: () => bus.getSnapshot().doc, subscribe: bus.subscribe };
+  let lastContent = bus.getSnapshot(), lastSession = bus.sessionStore.getSnapshot(), projected = bus.projectedDoc();
+  const getSnapshot = () => {
+    if (lastContent !== bus.getSnapshot() || lastSession !== bus.sessionStore.getSnapshot()) {
+      lastContent = bus.getSnapshot(); lastSession = bus.sessionStore.getSnapshot(); projected = bus.projectedDoc();
+    }
+    return projected;
+  };
+  const subscribe = (listener: () => void) => {
+    const c = bus.subscribe(listener), v = bus.sessionStore.subscribe(listener);
+    return () => { c(); v(); };
+  };
+  return { subscribe, getSnapshot, content, bus, commands };
+}
+
+export function useEditor(initial: ProjectDoc, projectId: string) {
+  const [store] = useState(() => createEditorStore(initial, projectId));
+  const viewDoc = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const doc = useSyncExternalStore(store.content.subscribe, store.content.getSnapshot, store.content.getSnapshot);
+  const state = useMemo(() => activeEditorState(viewDoc), [viewDoc]);
+  const {undo, redo} = store.bus.historyDepth();
+  return { state, doc: viewDoc, contentDoc: doc, content: store.content, commands: store.commands,
+    canUndo: undo > 0, canRedo: redo > 0,
+    getUndoTarget: store.bus.getUndoTarget, getRedoTarget: store.bus.getRedoTarget };
 }
 
 // ── proposal draft engine ─────────────────────────────────────────────────
@@ -73,21 +78,35 @@ export interface DraftEngine {
 }
 
 export function makeDraft(base: ProjectDoc): DraftEngine {
-  let doc = base;
+  const bus = createCommandBus({ projectId: 'draft', revision: 0, doc: base });
+  const getDoc = bus.projectedDoc;
   let pending: AnyAction[] = [];
   const dispatch: ProjectDispatch = (a) => {
     // Draft is a copy of the project, replay of recorded actions, history stack and gesture merging are meaningless here.
     if (isHistoryControlAction(a)) return;
-    const next = projectReduce(doc, a);
-    if (next !== doc) {
-      doc = next;
-      pending.push(a);
+    const targetTimelineId = getDoc().activeTimelineId;
+    const old = bus.getSnapshot(), view = bus.sessionStore.getSnapshot();
+    bus.dispatchLocal(a);
+    if (old !== bus.getSnapshot() || view !== bus.sessionStore.getSnapshot()) {
+      // Stamp timeline-local actions when recorded, not when a later approval
+      // happens to replay them. Project commands already carry their own target.
+      if (a.type === 'batch') {
+        let current = targetTimelineId;
+        pending.push({ ...a, actions: a.actions.map(step => {
+          const targeted = bindAction(step, current);
+          if (step.type === 'tl.switch') current = step.id;
+          if (step.type === 'tl.create' && step.activate !== false) current = step.timeline.id;
+          return targeted;
+        }) });
+      } else pending.push(bindAction(a, targetTimelineId));
     }
   };
   return {
-    commands: buildCommands(dispatch, () => doc),
-    getState: () => activeEditorState(doc),
-    getDoc: () => doc,
+    commands: buildCommands(dispatch, getDoc, documentWriter(bus, (command, receipt) => {
+      pending.push({ type: 'command.apply', command, receipt });
+    })),
+    getState: () => activeEditorState(getDoc()),
+    getDoc,
     takeActions: () => {
       const out = pending;
       pending = [];
@@ -96,7 +115,36 @@ export function makeDraft(base: ProjectDoc): DraftEngine {
   };
 }
 
+function bindAction<T extends AnyAction>(step: T, targetTimelineId: string): T {
+  if ('targetTimelineId' in step || step.type === 'command.apply' || step.type.startsWith('tl.') || step.type.startsWith('pool.') ||
+    step.type.startsWith('design.') || step.type === 'addAsset') return step;
+  return { ...step, targetTimelineId };
+}
+
 /** replay recorded actions on a base project (proposal apply, subset-safe) */
 export function replayActions(base: ProjectDoc, actions: AnyAction[]): ProjectDoc {
-  return actions.reduce((d, a) => projectReduce(d, a), base);
+  let doc = base;
+  for (const [index, action] of actions.entries()) {
+    const steps = action.type === 'batch' ? action.actions : [action];
+    for (const step of steps) {
+      const previousTab = doc.activeTimelineId;
+      const target = 'targetTimelineId' in step ? step.targetTimelineId : previousTab;
+      if (typeof target !== 'string' || !doc.timelines.some(t => t.id === target)) {
+        throw new CommandStepError(index, `Missing dependency: timeline ${String(target)}`);
+      }
+      const scoped = target === previousTab ? doc : { ...doc, activeTimelineId: target };
+      // Unlike a live UI click, a no-op against a missing target in a reviewed
+      // subset is not success: the operation creating its target may be unchecked.
+      if (step.type === 'setVolume' || step.type === 'move' || step.type === 'retime'
+        || step.type === 'remove' || step.type === 'updateProps' || step.type === 'setItemTranscript') {
+        const timeline = scoped.timelines.find(t => t.id === target);
+        if (!timeline?.items.some(item => item.id === step.id)) {
+          throw new CommandStepError(index, `Missing dependency: item ${step.id}`);
+        }
+      }
+      const next = projectReduce(scoped, step);
+      doc = next === scoped ? doc : target === previousTab ? next : { ...next, activeTimelineId: previousTab };
+    }
+  }
+  return doc;
 }

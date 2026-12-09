@@ -71,7 +71,7 @@ draft.commands.addMediaItem({
   src: '/media/uploads/extra.mp4',
   durationInFrames: 30,
 });
-// Place a second clip via setFullState-like path: add asset then edit via applyDoc is heavy;
+// Place a second clip via whole-timeline path: add asset then edit via replaceDocument is heavy;
 // just apply a larger doc snapshot for the "current" state.
 const evolved: ProjectDoc = {
   ...draft.getDoc(),
@@ -81,7 +81,7 @@ const evolved: ProjectDoc = {
       : tl
   )),
 };
-draft.commands.applyDoc(evolved);
+draft.commands.replaceDocument(evolved);
 assert.equal(draft.getState().items.length, 2);
 
 const listed = await execVersionTool('manage_versions', { action: 'list' }, ctx) as {

@@ -69,8 +69,9 @@ function commitAppliedUi(
   chosen: Proposal['options'][number]['operations'],
   currentDoc: ProjectDoc,
   result: ProjectDoc,
+  expectedRevision: number | undefined,
 ): void {
-  state.ctxRef.current.commands.applyDoc(result);
+  state.ctxRef.current.commands.replaceDocument(result, expectedRevision);
   const session = createAgentChangeSession(proposal.summary, chosen, currentDoc, result);
   state.setChangeLog((current) => appendAgentChange(current, session));
   state.llmRef.current.push({
@@ -153,6 +154,7 @@ export async function applySelectedProposal(
   if (!proposal || state.applyingProposalRef.current) return;
   state.applyingProposalRef.current = true;
   const currentDoc = state.ctxRef.current.getDoc();
+  const expectedRevision = state.ctxRef.current.commands.commandRevision?.();
   const chosen = proposal.options[0].operations.filter((_, index) => selected.has(index));
   let result: ProjectDoc;
   try {
@@ -171,14 +173,14 @@ export async function applySelectedProposal(
       state, projectId, proposal, currentDoc, result, chosen.length, persistence,
     );
     if (!persisted) return;
-    commitAppliedUi(state, proposal, chosen, currentDoc, result);
+    commitAppliedUi(state, proposal, chosen, currentDoc, result, expectedRevision);
     const warning = await cleanupAppliedProposal(
       proposal, chosen.length, projectId, persistence,
     );
     if (warning) showProposalError(state, warning);
   } catch (error) {
     if (error instanceof CommittedProposalRecoveryError) {
-      commitAppliedUi(state, proposal, chosen, currentDoc, result);
+      commitAppliedUi(state, proposal, chosen, currentDoc, result, expectedRevision);
       showProposalError(state, '提案已保存到工程，但恢复记录尚未完成；请重新打开工程确认。');
     } else {
       showProposalError(state, '无法取得提案运行权限、保存工程或创建修改前版本，提案未应用。请重试。');

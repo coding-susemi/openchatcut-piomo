@@ -1,12 +1,27 @@
+import type { Action } from '../../editor/reduce';
+import { reduce } from '../../editor/reduce';
+import { planSlip } from '../../editor/slip';
 import { trackKind, type TimelineState, type TrackId } from '../../editor/types';
 import { groupMoveIds, moveItemsByDelta } from '../../editor/multiSelect';
 import { rateStretchItem } from '../../editor/rateStretch';
 import { sourceFramesToTimelineFrames, sourceWindowForTimelineRange } from '../../editor/sourceLimit';
-import type { EditorCommands } from '../../editor/store';
+import { editorCommandBus, type EditorCommands } from '../../editor/store';
+import { plan, type ProjectSnapshot } from '../../editor/commandPlan';
+import { framePositionToTick, frameRateFromFps, toTickString } from '../../editor/ticks';
+import { itemTickWindow } from '../../editor/reducerTickTiming';
+import type { CommandResult } from '../../editor/commandBus';
 import { hasOperationalTranscript } from '../../transcript/types';
 import type { Drag, EditMode } from './timelineUtil';
 import { isWindowedMotionGraphic } from '../../editor/motionGraphicTime';
-import { fineTrim } from './timelineTickDrag';
+import { fineTrim, trimCommand } from './timelineTickDrag';
+
+export interface DragTarget { timelineId: string; snapshot: ProjectSnapshot }
+export function captureDragTarget(state: TimelineState, commands: EditorCommands): DragTarget | undefined {
+  const bus = editorCommandBus(commands);
+  if (!bus) return undefined;
+  if (!('id' in state) || typeof state.id !== 'string') throw new Error('Missing drag timelineId');
+  return { timelineId: state.id, snapshot: bus.getSnapshot() };
+}
 
 /**
  * The right edge of the nearest same-track clip that ends at or before `baseStart`.
@@ -22,6 +37,12 @@ export function predecessorRightEdge(state: TimelineState, id: string, track: Tr
     if (end > rightEdge) rightEdge = end;
   }
   return rightEdge;
+}
+
+export function commitCaptionGesture(state: TimelineState, commands: EditorCommands, actions: readonly Action[], target?: DragTarget) {
+  if (target && (target.snapshot.revision !== commands.commandRevision() || !('id' in state) || target.timelineId !== state.id)) return;
+  const next = actions.reduce(reduce, state);
+  if (next !== state) return commands.replaceTimeline(next, target?.snapshot.revision, target?.timelineId);
 }
 
 function commitMoveGesture(state: TimelineState, commands: EditorCommands, drag: Drag) {
@@ -42,7 +63,7 @@ function commitMoveGesture(state: TimelineState, commands: EditorCommands, drag:
     deltaF,
     track !== baseTrack ? { from: baseTrack, to: track } : null,
   );
-  if (next !== state) commands.applyState(next);
+  if (next !== state) commands.replaceTimeline(next);
 }
 
 function commitTrimGesture(
@@ -54,7 +75,7 @@ function commitTrimGesture(
   const { id, mode, baseStart, baseDur, baseSrcIn, deltaF, baseTrack } = drag;
   if (editMode === 'rate-stretch') {
     const next = rateStretchItem(state, id, mode === 'trim-left' ? 'left' : 'right', deltaF);
-    if (next !== state) commands.applyState(next);
+    if (next !== state) commands.replaceTimeline(next);
     return;
   }
   if (mode === 'trim-left') {
@@ -115,7 +136,7 @@ function commitTrimGesture(
       : item.track === baseTrack && item.startFrame >= clipEnd
         ? { ...item, startFrame: item.startFrame + actual }
         : item);
-  commands.applyState({ ...state, items });
+  commands.replaceTimeline({ ...state, items });
 }
 
 export function commitTimelineDragGesture(
@@ -125,7 +146,45 @@ export function commitTimelineDragGesture(
   editMode: EditMode,
   finePixels?: number,
   sourceHz?: number,
-) {
+  target = captureDragTarget(state, commands),
+): Promise<CommandResult> | void {
+  const bus = editorCommandBus(commands);
+  if (bus && target) {
+    const { timelineId, snapshot } = target;
+    const item = state.items.find(i => i.id === drag.id);
+    if (!item || bus.getSnapshot().revision !== snapshot.revision) {
+      return Promise.resolve({ status: 'stale', revision: bus.getSnapshot().revision, reason: 'Drag preimage changed' });
+    }
+    const send = async (input: Parameters<typeof plan>[1]): Promise<CommandResult> => {
+      try { return await bus.apply(await plan(snapshot, input)); }
+      catch (error) { return { status: 'invalid', revision: bus.getSnapshot().revision, reason: String(error) }; }
+    };
+    if (drag.mode === 'slip') {
+      const slip = planSlip(state, item.id, drag.deltaF);
+      if (slip.ok && slip.appliedDeltaInFrames !== 0) return send(trimCommand(timelineId, item, state.fps, { srcInFrame: slip.srcInFrame }));
+      return;
+    }
+    if (drag.mode === 'move' && groupMoveIds(state, item.id).length === 1) {
+      const rate = frameRateFromFps(state.fps);
+      const tick = itemTickWindow(item, rate).start + framePositionToTick(drag.deltaF, rate);
+      const toTrackId = drag.targetTrack && trackKind(state, drag.targetTrack) === trackKind(state, item.track)
+        && !state.tracks?.[drag.targetTrack]?.locked ? drag.targetTrack : item.track;
+      return send({ type: 'move', timelineId, trackId: item.track, itemId: item.id, toTrackId, startTick: toTickString(tick < 0n ? 0n : tick) });
+    }
+    if (drag.mode.startsWith('trim-') && finePixels !== undefined) {
+      const timing = fineTrim(item, state.fps, drag.mode === 'trim-left', finePixels, sourceHz);
+      if (timing) return send(trimCommand(timelineId, item, state.fps, timing));
+      return;
+    }
+    if (drag.mode.startsWith('trim-') && editMode !== 'rate-stretch' && (drag.mode === 'trim-left' || editMode !== 'trim')) {
+      let receipt: Promise<CommandResult> | undefined;
+      commitTrimGesture(state, { ...commands, setItemTiming: (_, timing) => {
+        receipt = send(trimCommand(timelineId, item, state.fps, timing));
+      } }, drag, editMode);
+      return receipt;
+    }
+    if (bus.sessionStore.getSnapshot().activeTimelineId !== timelineId) return;
+  }
   if (finePixels !== undefined && (drag.mode === 'trim-left' || drag.mode === 'trim-right')) {
     const item = state.items.find(it => it.id === drag.id);
     const timing = item && fineTrim(item, state.fps, drag.mode === 'trim-left', finePixels, sourceHz);

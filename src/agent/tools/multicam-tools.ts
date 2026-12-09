@@ -32,7 +32,7 @@ function execManageLinkGroup(args: Args, ctx: Pick<AgentContext, 'getState' | 'c
   if (action === 'unlink') {
     if (!resolved.ids.length) return { error: 'unlink needs at least 1 item' };
     const next = unlinkItems(state, resolved.ids);
-    if (next !== state) ctx.commands.applyState(next);
+    if (next !== state) ctx.commands.replaceTimeline(next);
     return { ok: true, changed: next !== state, itemIds: resolved.ids };
   }
   const mode = action === 'link' ? 'linked' : action === 'sync_lock' ? 'sync-lock' : null;
@@ -45,7 +45,7 @@ function execManageLinkGroup(args: Args, ctx: Pick<AgentContext, 'getState' | 'c
   if (!anchor) return { error: 'anchorItemId must be included in itemIds' };
   const groupId = makeId();
   const next = setLinkGroup(state, { id: groupId, itemIds: resolved.ids, anchorItemId: anchor, mode });
-  if (next !== state) ctx.commands.applyState(next);
+  if (next !== state) ctx.commands.replaceTimeline(next);
   return { ok: true, changed: next !== state, groupId, mode, anchorItemId: anchor, itemIds: resolved.ids };
 }
 
@@ -137,7 +137,7 @@ export async function execMulticamTool(name: string, args: Args, ctx: AgentConte
   });
 
   // No asynchronous work may inspect or commit the result before refreshing the
-  // live editor snapshot. There is no await between this guard and applyState.
+  // live editor snapshot. There is no await between this guard and replaceTimeline.
   const current = captureMulticamSyncSnapshot(ctx);
   const staleReason = staleMulticamSyncReason(captured, current);
   if (staleReason) {
@@ -158,7 +158,7 @@ export async function execMulticamTool(name: string, args: Args, ctx: AgentConte
   }
 
   if (result.changed && result.nextState) {
-    ctx.commands.applyState(result.nextState);
+    ctx.commands.replaceTimeline(result.nextState);
   }
 
   return {
@@ -218,7 +218,7 @@ export function execChangeCam(args: Args, ctx: Pick<AgentContext, 'getState' | '
       makeId,
     });
     if ('error' in plan) return plan;
-    ctx.commands.applyState(plan.nextState);
+    ctx.commands.replaceTimeline(plan.nextState);
     const sec = (frame: number) => Math.round((frame / fps) * 100) / 100;
     return {
       ok: true,

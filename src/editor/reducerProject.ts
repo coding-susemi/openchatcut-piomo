@@ -1,3 +1,5 @@
+import { readCommand, localPayloadDigest, stageCommands } from './commandPlan';
+import { initialSession } from './sessionStore';
 import type { MediaAsset, ProjectDoc, Timeline, TimelineItem, TimelineState } from './types';
 import { activeTimeline } from './types';
 import { fitItemToDuration } from './clipFit';
@@ -27,6 +29,11 @@ const stamp = (next: TimelineState, id: string, name: string, order: number): Ti
 };
 
 export function projectReduce(p: ProjectDoc, a: AnyAction): ProjectDoc {
+  if (a.type === 'command.apply') {
+    const c = readCommand(a.command);
+    if (localPayloadDigest(c) !== c.payloadDigest) throw new Error('Invalid recorded command digest');
+    return stageCommands(p, initialSession(p), c.commands).doc;
+  }
   if (a.type === 'batch') {
     return a.actions.reduce((doc, action) => projectReduce(doc, action), p);
   }

@@ -14,13 +14,13 @@ interface Call { fn: string; args: unknown[]; }
 function makeCtx(markers: Marker[]): { ctx: AgentContext; calls: Call[] } {
   const calls: Call[] = [];
   // Real draft commands (addMarker/updateMarker/removeMarker) so the tool's
-  // internal dispatch is exercised for real; applyDoc is recorded so we can
+  // internal dispatch is exercised for real; replaceDocument is recorded so we can
   // assert the atomic merge-back happens exactly once.
   const doc = docFromTimeline({ fps: 30, width: 1920, height: 1080, selectedId: null, items: [], markers });
   const draft = makeDraft(doc);
   const commands = {
     ...draft.commands,
-    applyDoc: (...args: unknown[]) => { calls.push({ fn: 'applyDoc', args }); },
+    replaceDocument: (...args: unknown[]) => { calls.push({ fn: 'replaceDocument', args }); },
   } as unknown as AgentContext['commands'];
   const ctx = { getState: draft.getState, getDoc: draft.getDoc, commands } as unknown as AgentContext;
   return { ctx, calls };
@@ -41,7 +41,7 @@ const existing: Marker[] = [{ id: 'mk_a', scope: 'project', fromFrame: 30, durat
   const r = execMarkersTool('manage_markers', { action: 'create', fromFrame: 90, note: 'drop', color: 'red' }, ctx) as { created: string[] };
   assert.equal(r.created.length, 1, 'create returns the new id');
   assert.ok(typeof r.created[0] === 'string' && r.created[0].length > 0);
-  assert.deepEqual(calls.map((c) => c.fn), ['applyDoc'], 'draft merged back atomically via applyDoc');
+  assert.deepEqual(calls.map((c) => c.fn), ['replaceDocument'], 'draft merged back atomically via replaceDocument');
   const submitted = calls[0].args[0] as { timelines: Array<{ markers?: Marker[] }> };
   const tl = submitted.timelines[0]!;
   assert.equal(tl.markers?.[0]?.fromFrame, 90, 'fromFrame applied in the submitted doc');
@@ -53,7 +53,7 @@ const existing: Marker[] = [{ id: 'mk_a', scope: 'project', fromFrame: 30, durat
   const { ctx, calls } = makeCtx([]);
   const r = execMarkersTool('manage_markers', { action: 'create', markers: [{ fromFrame: 1 }, { fromFrame: 2 }] }, ctx) as { created: string[] };
   assert.equal(r.created.length, 2, 'batch creates two');
-  assert.deepEqual(calls.map((c) => c.fn), ['applyDoc'], 'one atomic merge-back for the batch');
+  assert.deepEqual(calls.map((c) => c.fn), ['replaceDocument'], 'one atomic merge-back for the batch');
   const submitted = calls[0].args[0] as { timelines: Array<{ markers?: Marker[] }> };
   assert.equal(submitted.timelines[0]!.markers?.length, 2, 'both markers land in the submitted doc');
 }
@@ -77,7 +77,7 @@ const existing: Marker[] = [{ id: 'mk_a', scope: 'project', fromFrame: 30, durat
   const { ctx, calls } = makeCtx(existing);
   const r = execMarkersTool('manage_markers', { action: 'update', markerId: 'mk_a', note: 'changed' }, ctx) as { ok?: boolean };
   assert.ok(r.ok, 'update ok');
-  assert.deepEqual(calls.map((c) => c.fn), ['applyDoc'], 'update commits via applyDoc');
+  assert.deepEqual(calls.map((c) => c.fn), ['replaceDocument'], 'update commits via replaceDocument');
   const submitted = calls[0].args[0] as { timelines: Array<{ markers?: Marker[] }> };
   assert.equal(submitted.timelines[0]!.markers?.[0]?.note, 'changed', 'whitelisted patch applied');
 }
@@ -93,7 +93,7 @@ const existing: Marker[] = [{ id: 'mk_a', scope: 'project', fromFrame: 30, durat
 {
   const { ctx, calls } = makeCtx(existing);
   assert.ok((execMarkersTool('manage_markers', { action: 'delete', markerId: 'mk_a' }, ctx) as { ok?: boolean }).ok);
-  assert.deepEqual(calls.map((c) => c.fn), ['applyDoc'], 'delete commits via applyDoc');
+  assert.deepEqual(calls.map((c) => c.fn), ['replaceDocument'], 'delete commits via replaceDocument');
   const submitted = calls[0].args[0] as { timelines: Array<{ markers?: Marker[] }> };
   assert.equal(submitted.timelines[0]!.markers?.length, 0, 'marker removed in the submitted doc');
   assert.ok((execMarkersTool('manage_markers', { action: 'delete', markerId: 'ghost' }, ctx) as { error?: string }).error);

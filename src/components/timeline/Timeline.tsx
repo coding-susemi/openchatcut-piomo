@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import { captureDragTarget, commitCaptionGesture, type DragTarget } from './timelineDragCommit';
 import { theme, themeAlpha } from '../../theme';
 import {
   TRANSITION_LABELS, captionsOnTrack, selectedIdsOf, trackAlias, trackKind,
@@ -30,6 +32,7 @@ import type { TimelineProps } from './timelineTypes';
 import { useTimelineController } from './useTimelineController';
 
 export function Timeline(props: TimelineProps) {
+  const captionTarget = useRef<DragTarget | undefined>(undefined);
   const {
     state, commands, playerRef, onRecordVoiceover, onReviewItem, onDropExternalFiles,
     selectedCaptions, onSelectCaption, onMarqueeCaptionSelect,
@@ -60,7 +63,9 @@ export function Timeline(props: TimelineProps) {
       className="cc-timeline"
       data-cc-shortcut-surface="timeline"
       tabIndex={-1}
+      onKeyDownCapture={() => { captionTarget.current = captureDragTarget(state, commands); }}
       onPointerDownCapture={(event) => {
+        captionTarget.current = captureDragTarget(state, commands);
         if (!(event.target as HTMLElement).closest('button, input, select, textarea, [contenteditable="true"]')) {
           event.currentTarget.focus({ preventScroll: true });
         }
@@ -186,9 +191,9 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
                   selectionMovePreview={activeSelectionMovePreview}
                   onSelectCaption={onSelectCaption}
                   onSelectionMovePreview={setCaptionSelectionMovePreview}
-                  onMoveTimelineSelection={commitTimelineSelectionMove}
-                  onUpdate={(patch) => commands.updateCaptions(patch, trackId)}
-                  onMove={(move) => moveCaptionCue(trackId, move)}
+                  onMoveTimelineSelection={(ids, cues, delta) => commitTimelineSelectionMove(ids, cues, delta, captionTarget.current)}
+                  onUpdate={(patch) => commitCaptionGesture(state, commands, [{ type: 'updateCaptions', patch, track: trackId }], captionTarget.current)}
+                  onMove={(move) => moveCaptionCue(trackId, move, captionTarget.current)}
                   onDropExternalFiles={onDropExternalFiles}
                   frameFromClientX={frameFromClientX}
                   isOverChatComposer={(clientX, clientY) => {

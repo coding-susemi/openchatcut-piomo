@@ -1,3 +1,5 @@
+import { commandHash } from '../editor/commandHash';
+import { canonicalProjectJson } from './external-edit-session';
 import type { ProjectDoc } from '../editor/types';
 import { replayActions } from '../editor/store';
 import type { StoredExternalProposal } from '../persist/externalProposalStore';
@@ -85,7 +87,7 @@ async function hydrateDrafting(input: ExternalBridgeHydrationInput): Promise<voi
     rebased = true;
   } else {
     const replayed = replayCheckpoint(input, pending);
-    if (!replayed || JSON.stringify(replayed) !== JSON.stringify(pending.draftCheckpoint.draftDoc)) {
+    if (!replayed || commandHash(canonicalProjectJson(replayed)) !== commandHash(canonicalProjectJson(pending.draftCheckpoint.draftDoc))) {
       await markDraftStale(input);
       return;
     }

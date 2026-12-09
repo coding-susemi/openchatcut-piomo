@@ -24,6 +24,7 @@ export const ACTIVE_SESSION_STATUSES: Record<string, true> = {
 };
 
 export interface OfflineEditorBinding {
+  commandRevision?: number;
   mode: 'offline';
   projectId: string;
   baseRevision: string;

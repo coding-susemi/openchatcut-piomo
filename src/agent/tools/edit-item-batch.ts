@@ -23,6 +23,7 @@ const TOP_LEVEL_KEYS: Record<string, true> = {
   deletes: true,
   ripple: true,
   validateOnly: true,
+  expectedRevision: true,
   projectId: true,
 };
 

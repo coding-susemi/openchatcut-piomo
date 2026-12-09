@@ -1,3 +1,4 @@
+import { commandCheckpoint, hydrateCommandDocument } from '../../src/editor/commandPersistence.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -12,7 +13,7 @@ import type { ProjectDoc } from '../../src/editor/types.ts';
 
 function projectDoc(width = 1920, height = 1080, fit?: 'cover' | 'contain'): ProjectDoc {
   return {
-    version: CURRENT_PROJECT_VERSION,
+    version: CURRENT_PROJECT_VERSION, timebase: '254016000000',
     assets: [],
     mediaFolders: [],
     activeTimelineId: 'timeline-1',
@@ -50,7 +51,7 @@ function resultField(result: CallToolResult, key: string): unknown {
 
 function sessionId(result: CallToolResult): string {
   const value = resultField(result, 'editSessionId');
-  assert.equal(typeof value, 'string');
+  assert(typeof value === 'string');
   return value;
 }
 
@@ -114,6 +115,10 @@ try {
 
   const begin = await client.callTool({ name: 'begin_edit_session', arguments: { approvalMode: 'auto' } });
   const editSessionId = sessionId(begin);
+  const staleEdit = await client.callTool({ name: 'edit_item', arguments: { editSessionId, expectedRevision: 9, adds: [{ type: 'text', text: 'stale' }] } });
+  assert.equal(staleEdit.isError, true);
+  assert.equal(resultField(staleEdit, 'outcome'), 'stale');
+  console.log('real offline MCP edit_item: stale expectedRevision rejected before draft mutation');
   const edit = await client.callTool({
     name: 'set_aspect_ratio',
     arguments: { editSessionId, ratio: '9:16', fit: 'contain' },
@@ -131,7 +136,9 @@ try {
     arguments: { editSessionId, summary: 'Vertical edit' },
   });
   assert.equal(resultField(review, 'status'), 'applied');
-  assert.deepEqual((await getStoredEntry(`project:${projectId}`)).value, projectDoc(1080, 1920, 'contain'));
+  const saved = (await getStoredEntry(`project:${projectId}`)).value as ProjectDoc;
+  assert.deepEqual(hydrateCommandDocument(saved), projectDoc(1080, 1920, 'contain'));
+  assert.equal(commandCheckpoint(saved, projectId)?.revision, 1);
   const versions = (await getStoredEntry(`versions:${projectId}`)).value;
   assert(Array.isArray(versions) && versions.length === 1);
   assert(versions[0] && typeof versions[0] === 'object' && 'doc' in versions[0]);
