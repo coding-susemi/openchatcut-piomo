@@ -1,5 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { Thumbnail, type CallbackListener, type PlayerRef } from '@remotion/player';
+import { Player, Thumbnail, type CallbackListener, type PlayerRef } from '@remotion/player';
+import { Html5Video, Sequence, useCurrentFrame } from 'remotion';
+import { PREVIEW_SHARED_AUDIO_TAGS } from './previewAudioPool';
+import { cachedPictureAt, useSegmentPreview, type SegmentSnapshot } from '../media/segmentPreview';
+import { timingPatch } from '../editor/reducerTickTiming';
+import { frameRateFromFps } from '../editor/ticks';
+import { AudioClip } from '../editor/TimelineMediaLayer';
 import { theme, themeAlpha } from '../theme';
 import { TimelineComposition, type TimelineCompositionProps } from '../editor/TimelineComposition';
 import type { SelectedPreviewStatus, SelectedPreviewStatusListener } from '../gl/previewAdapter';
@@ -71,6 +77,38 @@ interface PreviewPanelProps {
   hoverPreviewFrame?: number | null;
 }
 
+function CachedPlayback(props: TimelineCompositionProps & { segments: SegmentSnapshot | null }) {
+  const frame = useCurrentFrame();
+  const [failed, setFailed] = useState<string | null>(null);
+  const hit = cachedPictureAt(props.segments, frame);
+  const audio = useMemo(() => {
+    const snapshot = props.segments;
+    if (!snapshot) return null;
+    const items: TimelineItem[] = [];
+    for (const s of snapshot.model.audio) {
+      if (!s.outputSampleCount) continue;
+      const src = s.cacheKey && snapshot.ready.get(s.cacheKey);
+      if (!src) return null;
+      items.push({ id: `audio-${s.startTick}`, kind: 'audio', track: 'A1', name: 'Preview mix',
+        src, ...timingPatch(BigInt(s.startTick), BigInt(s.endTick) - BigInt(s.startTick), 0n, frameRateFromFps(props.state.fps)) });
+    }
+    return items;
+  }, [props.segments, props.state.fps]);
+  // Keep the mix mounted across picture boundaries. A live split frame must
+  // not interrupt a WAV or start a second copy of its samples.
+  const picture = hit && hit.src !== failed ? hit : null;
+  return <>
+    {(!picture || !audio) && <TimelineComposition {...props} forceMuted={!!audio} />}
+    {picture && <Sequence from={picture.owner.dispFrameRange[0]}
+      durationInFrames={picture.owner.dispFrameRange[1] - picture.owner.dispFrameRange[0]} key={picture.src}>
+      <Html5Video src={picture.src} trimBefore={picture.owner.dispFrameRange[0] - picture.owner.decodeFrameRange[0]} muted
+        onError={() => setFailed(picture.src)} style={{ width: '100%', height: '100%' }} />
+    </Sequence>}
+    {audio?.map(item => <AudioClip key={item.id} item={item} fps={props.state.fps} muted={false}
+      premountFor={Math.ceil(props.state.fps)} browserRenderer={false} gainAt={() => 1} />)}
+  </>;
+}
+
 export const PreviewPanel = memo(function PreviewPanel({
   state, project, playerRef, onImport, offlineSrcs, onUpdateCaptions, onSelectCaption, activeCaptionSelection, onSeedChat,
   onSelectItem, onSetItemTransform, onSetItemKeyframe, onBeginHistoryGesture, onEndHistoryGesture,
@@ -90,6 +128,7 @@ export const PreviewPanel = memo(function PreviewPanel({
   }), [stableProject, stableState, timelineId]);
   const preview = usePreviewProjectDoc(renderProject, timelineId);
   const duration = preview.plan.durationInFrames;
+  const segments = useSegmentPreview(renderProject, timelineId, duration);
   const statusListenerRef = useRef(onSelectedPreviewStatus);
   useLayoutEffect(() => {
     statusListenerRef.current = onSelectedPreviewStatus;
@@ -314,7 +353,13 @@ export const PreviewPanel = memo(function PreviewPanel({
             });
             if (source) preview.requestFallback(source.src);
           }}>
-            <PreviewPlayerSurface
+            {('colorPipeline' in renderProject && renderProject.colorPipeline === 'linear-f32') ? <Player
+              ref={playerRef} component={CachedPlayback} inputProps={{ ...playerInputProps, segments }}
+              durationInFrames={duration} fps={state.fps} compositionWidth={state.width} compositionHeight={state.height}
+              numberOfSharedAudioTags={PREVIEW_SHARED_AUDIO_TAGS} controls={fullscreen} clickToPlay={fullscreen}
+              spaceKeyToPlayOrPause={false} acknowledgeRemotionLicense
+              style={{ width: '100%', height: '100%', backgroundColor: fullscreen ? '#000' : undefined }}
+            /> : <PreviewPlayerSurface
               playerRef={playerRef}
               inputProps={playerInputProps}
               durationInFrames={duration}
@@ -322,7 +367,7 @@ export const PreviewPanel = memo(function PreviewPanel({
               compositionWidth={preview.state.width}
               compositionHeight={preview.state.height}
               fullscreen={fullscreen}
-            />
+            />}
             {!fullscreen && hoverPreviewFrame !== null && (
               <div className="cc-preview-hover-frame" aria-label={t('时间线悬停预览')}>
                 <Thumbnail

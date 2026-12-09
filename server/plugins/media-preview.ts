@@ -9,6 +9,8 @@ import { derivativeQueue, type DerivativeWork } from '../derivative-queue.ts';
 import { handlePreviewProxy, handlePreviewProxyFile } from '../preview-proxy.ts';
 import { capturePreviewGenerationEpoch, invalidatePreviewGenerations, isPreviewGenerationCurrent } from '../preview-cache-epoch.ts';
 import { editorCredentialAuthorized } from '../editor-auth.ts';
+import { serveSegment } from '../segment-cache/http.ts';
+import { SegmentPreviewStore } from '../segment-cache/store.ts';
 import { PEAKS_PER_SECOND, probe, computePeaks, buildFilmstrip, buildFrame } from './media-preview-transforms.ts';
 
 const PREVIEW_TRANSFORM_VERSION = 'preview-v3';
@@ -334,7 +336,18 @@ export function mediaPreviewPlugin(): Plugin {
         handleError: (res: ServerResponse, label: string, error: unknown) => handleDerivativeError(res, logError, label, error),
       };
       void prunePreviewCache();
-      const cleanupTimer = setInterval(() => { void prunePreviewCache(); }, PREVIEW_GC_INTERVAL_MS);
+      let segments: SegmentPreviewStore;
+      const segmentStore = () => {
+        const dir = join(previewDir(), 'segments-v1');
+        if (segments?.dir !== dir) segments = new SegmentPreviewStore(dir, activePreviewPaths);
+        return segments;
+      };
+      const pruneSegments = () => segmentStore().prune(previewMaxBytes()).catch(e => logError(String(e)));
+      server.middlewares.use('/api/segment-preview', (req, res) => {
+        void serveSegment(req, res, segmentStore()).catch(e => handleDerivativeError(res, logError, 'segment-preview', e))
+          .finally(() => { if (req.method === 'POST') void pruneSegments(); });
+      });
+      const cleanupTimer = setInterval(() => { void prunePreviewCache(); void pruneSegments(); }, PREVIEW_GC_INTERVAL_MS);
       cleanupTimer.unref?.();
       server.httpServer?.once('close', () => clearInterval(cleanupTimer));
       server.middlewares.use('/api/waveform', (req, res) => {
