@@ -7,6 +7,7 @@ import { createServer, type ViteDevServer } from 'vite';
 import { hwDecodeArgs, type H264Encoder } from '../media-acceleration.ts';
 import { ffmpegBin, ffprobeBin } from '../media-binaries.ts';
 import { encodeTranscodedVideo } from '../media-normalization.ts';
+import { normalizeMediaFile } from '../media-normalization-runner.ts';
 import { DEFAULT_UPLOAD_MAX_BYTES } from '../r2.ts';
 import { seedKeystore } from '../keystore.ts';
 import { maxUploadBytes } from './upload-routes.ts';
@@ -333,6 +334,25 @@ try {
   assert.ok(Math.abs(vfr.fps - outputVfrProbe.avgFrameRate) < 0.1);
   assert.equal(vfr.videoFrameCount, outputVfrProbe.frameCount);
   assert.ok(Math.abs(vfr.durationSeconds - outputVfrProbe.duration) < 0.1);
+
+  // preserveInput:false is the documented legacy path: normalize the source
+  // itself, with no retained master beside it. In-place publication must leave
+  // a playable file at the input path and no .normalized.mp4 sibling.
+  const inPlacePath = join(testDir, 'in-place.mp4');
+  await copyFile(vfrSourcePath, inPlacePath);
+  const inPlaceResult = await normalizeMediaFile({
+    inputPath: inPlacePath,
+    publicSrc: '/media/uploads/in-place.mp4',
+    preserveInput: false,
+    admission: createNormalizeAdmission(),
+    publishR2: false,
+    uploadsDirectory: testDir,
+  });
+  assert.equal(inPlaceResult.normalized, true, 'non-preserving normalization still normalizes');
+  assert.equal(inPlaceResult.outputPath, inPlacePath, 'preserveInput:false publishes over the source path');
+  assert.equal(inPlaceResult.variableFrameRate, false, 'the in-place source is replaced by CFR output');
+  await access(inPlacePath);
+  await assert.rejects(access(join(testDir, 'in-place.normalized.mp4')), { code: 'ENOENT' });
 
   const multipartResponse = await fetch(`${origin}/upload/multipart/init`, {
     method: 'POST',
