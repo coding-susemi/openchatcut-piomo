@@ -22,20 +22,18 @@ import {
 import {
   bindingMode,
   bindBrowserForCall,
-  boundProjectId,
   markMcpSessionStale,
-  projectForRead,
   requestedProjectId,
-  targetMcpProject,
   validateBrowserBinding,
   type McpBindingSession,
 } from './mcp-binding.ts';
 import { MCP_CONTROL_TOOL_NAMES } from './mcp-controls.ts';
+import { callControlTool } from './mcp-control-tools.ts';
+import { readMcpPostBody, sendSessionError, sessionIdOf } from './mcp-http.ts';
 import type { OfflineEditorBinding } from './offline-runtime.ts';
-import { createExternalProject, listExternalProjects } from './projects.ts';
 import { mcpServerInstructions } from './mcp-instructions.ts';
 import { registerMcpPrompts } from './mcp-prompts.ts';
-import { currentToolList, fullMcpTools, mcpStatus, mcpTools } from './mcp-tool-catalog.ts';
+import { currentToolList, fullMcpTools, mcpTools } from './mcp-tool-catalog.ts';
 export { mcpTools } from './mcp-tool-catalog.ts';
 import {
   activateMcpToolExposure,
@@ -94,50 +92,6 @@ setEditSessionOwnerLiveness((ownerId, claimantId) => {
   if (!claimant || mcpClientName(owner) !== mcpClientName(claimant)) return true;
   return Date.now() - owner.lastUsed < MCP_EDIT_OWNER_IDLE_MS;
 });
-
-function editorUrl(args: Record<string, unknown>, projectId: string, fallbackBase: string): string {
-  const base = String(args.editorBaseUrl ?? '').trim() || fallbackBase;
-  return `${base.replace(/\/+$/, '')}/#/editor/${encodeURIComponent(projectId)}`;
-}
-
-async function callControlTool(
-  session: McpSession,
-  name: string,
-  args: Record<string, unknown>,
-  baseUrl: string,
-): Promise<unknown | undefined> {
-  if (name === 'openchatcut_status') return mcpStatus(session);
-  if (name === 'list_projects') {
-    const projects = await listExternalProjects(args.includeDeleted === true);
-    return projects.map((project) => ({
-      ...project,
-      editorUrl: editorUrl(args, project.id, baseUrl),
-    }));
-  }
-  if (name === 'create_project') {
-    if (boundProjectId(session)) {
-      throw new ExternalEditorCallError(
-        'rejected',
-        'A project-bound MCP session cannot create or switch to another project. Start a new MCP session.',
-      );
-    }
-    const project = await createExternalProject(args);
-    return { ...project, editorUrl: editorUrl(args, project.id, baseUrl) };
-  }
-  if (name === 'target_project') {
-    const projectId = requestedProjectId(args.projectId);
-    if (!projectId) throw new ExternalEditorCallError('rejected', 'projectId is required');
-    const url = editorUrl(args, projectId, baseUrl);
-    const binding = await targetMcpProject(session, projectId, url);
-    await sendMcpToolListChangedIfChanged(session, mcpTools(session));
-    return { ok: true, bindingMode: bindingMode(session), binding, editorUrl: url };
-  }
-  if (name === 'get_editor_url') {
-    const projectId = projectForRead(session, args.projectId);
-    return { projectId, editorUrl: editorUrl(args, projectId, baseUrl) };
-  }
-  return undefined;
-}
 
 async function callTool(
   session: McpSession,
@@ -323,41 +277,6 @@ onRegisteredToolsChanged(() => {
   }
 });
 
-function sessionIdOf(req: IncomingMessage): string | null {
-  const value = req.headers['mcp-session-id'];
-  return typeof value === 'string' && value ? value : null;
-}
-
-function sendSessionError(res: ServerResponse, status: number, message: string): void {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({
-    jsonrpc: '2.0',
-    error: { code: status === 404 ? -32001 : -32000, message },
-    id: null,
-  }));
-}
-
-async function readMcpPostBody(req: IncomingMessage): Promise<unknown> {
-  const contentType = typeof req.headers['content-type'] === 'string'
-    ? req.headers['content-type'].split(';', 1)[0]!.trim().toLowerCase()
-    : '';
-  if (contentType !== 'application/json') throw new Error('MCP POST requires application/json');
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    bytes += buffer.length;
-    if (bytes > MCP_POST_BODY_LIMIT_BYTES) throw new Error('MCP request body exceeds 2 MiB');
-    chunks.push(buffer);
-  }
-  if (bytes === 0) throw new Error('MCP request body is empty');
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
-  } catch {
-    throw new Error('MCP request body is invalid JSON');
-  }
-}
-
 async function startMcpSession(
   req: IncomingMessage,
   res: ServerResponse,
@@ -441,7 +360,7 @@ export async function handleMcpRequest(
   let parsedBody: unknown;
   if (req.method === 'POST') {
     try {
-      parsedBody = await readMcpPostBody(req);
+      parsedBody = await readMcpPostBody(req, MCP_POST_BODY_LIMIT_BYTES);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'invalid MCP request body';
       sendSessionError(res, /exceeds/.test(message) ? 413 : 400, message);
