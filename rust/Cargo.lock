@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "occ-media-core"
+version = "0.1.0"
+dependencies = [
+ "occ-time",
+]
+
+[[package]]
 name = "occ-time"
 version = "0.1.0"
