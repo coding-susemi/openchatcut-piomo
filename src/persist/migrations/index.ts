@@ -1,4 +1,5 @@
-import { CURRENT_PROJECT_VERSION } from '../../../shared/project-version.js';
+import { CURRENT_PROJECT_VERSION, MAX_READABLE_DEVELOPMENT_VERSION, PROJECT_TIMEBASE } from '../../../shared/project-version.js';
+import { v3ToV8, v8Timeline } from './v3-to-v8.js';
 import type { ProjectDoc } from '../../editor/types.js';
 import { fitTimelineItems } from '../../editor/clipFit.js';
 import { sequenceGraphError } from '../../editor/sequenceGraph.js';
@@ -18,16 +19,15 @@ import { v2ToV3 } from './v2-to-v3.js';
 import { normalizeDevelopmentBackgroundFillPresets } from './v6-to-v7.js';
 import { backfillProjectCaptionIdentity } from './captionIdentity.js';
 
-const migrations: readonly ProjectMigrationStep[] = [v1ToV2, v2ToV3];
+const migrations: readonly ProjectMigrationStep[] = [v1ToV2, v2ToV3, v3ToV8];
 const migrationByVersion = new Map(migrations.map((migration) => [migration.fromVersion, migration]));
-const MAX_READABLE_DEVELOPMENT_VERSION = 7;
 
 function startingDocument(value: unknown): { value: unknown; version: number } | null {
   if (isTimelineState(value) && !isProjectShape(value)) return { value: timelineToV1(value), version: 1 };
   if (!isProjectShape(value)) return null;
   if (value.version === undefined) return { value: { ...value, version: 1 }, version: 1 };
   if (typeof value.version !== 'number' || !Number.isInteger(value.version)) return null;
-  if (value.version < 1 || value.version > MAX_READABLE_DEVELOPMENT_VERSION) return null;
+  if (value.version < 1 || value.version > CURRENT_PROJECT_VERSION) return null;
   return { value, version: value.version };
 }
 
@@ -35,13 +35,14 @@ function collapseDevelopmentVersion(value: unknown, version: number): unknown {
   if (!isProjectShape(value) || version < 4 || version > MAX_READABLE_DEVELOPMENT_VERSION) {
     throw new Error('invalid development ProjectDoc');
   }
-  const compatible = version >= 6 ? normalizeDevelopmentBackgroundFillPresets(value) : value;
+  const compatible = normalizeDevelopmentBackgroundFillPresets(value);
   if (!isProjectShape(compatible)) throw new Error('invalid development ProjectDoc');
-  return { ...compatible, version: CURRENT_PROJECT_VERSION };
+  return { ...compatible, version: 3 };
 }
 
 function finalize(value: unknown): ProjectDoc | null {
   if (!isProjectShape(value) || value.version !== CURRENT_PROJECT_VERSION) return null;
+  if ('timebase' in value && value.timebase !== PROJECT_TIMEBASE) return null;
   const mediaFolders = normalizeFolders(value.mediaFolders);
   const folderIds = new Set(mediaFolders.map((folder) => folder.id));
   const assets = dedupeAssets(Array.isArray(value.assets) ? value.assets : []).map((asset) => (
@@ -49,7 +50,7 @@ function finalize(value: unknown): ProjectDoc | null {
   ));
   // Smoothly push back to the legal range: illegal fade/out-of-bounds keyframes can only be repaired here, without waiting for the user to move the clip first.
   const sourceRevisionBySrc = new Map(assets.map((asset) => [asset.src, sourceRevisionOf(asset)]));
-  const timelines = value.timelines.map(normalizeTimelineTracks).map(fitTimelineItems).map((timeline) => ({
+  const timelines = value.timelines.map(normalizeTimelineTracks).map(tl => v8Timeline(tl, 'timebase' in value)).map(fitTimelineItems).map((timeline) => ({
     ...timeline,
     items: timeline.items.map((item) => (
       item.sourceRevision || !item.src || !sourceRevisionBySrc.has(item.src)
@@ -61,6 +62,7 @@ function finalize(value: unknown): ProjectDoc | null {
   const doc = {
     ...preserved,
     version: CURRENT_PROJECT_VERSION,
+    timebase: PROJECT_TIMEBASE,
     assets,
     mediaFolders,
     timelines,
@@ -81,23 +83,21 @@ export function runProjectMigrations(
   const start = startingDocument(input);
   if (!start) return null;
   const sourceVersion = start.version;
-  const totalSteps = sourceVersion > CURRENT_PROJECT_VERSION
-    ? 1
-    : CURRENT_PROJECT_VERSION - sourceVersion;
+  const totalSteps = sourceVersion === 8 ? 0 : sourceVersion > 3 ? 2 : 4 - sourceVersion;
   const appliedSteps: string[] = [];
   let value = start.value;
   let version = start.version;
 
   try {
-    if (version > CURRENT_PROJECT_VERSION) {
+    if (version >= 4 && version <= MAX_READABLE_DEVELOPMENT_VERSION) {
       value = collapseDevelopmentVersion(value, version);
       const fromVersion = version;
-      version = CURRENT_PROJECT_VERSION;
-      appliedSteps.push(`dev-v${fromVersion}-to-v${CURRENT_PROJECT_VERSION}`);
+      version = 3;
+      appliedSteps.push(`dev-v${fromVersion}-to-v3`);
       try {
         options.onProgress?.({
           fromVersion,
-          toVersion: CURRENT_PROJECT_VERSION,
+          toVersion: 3,
           completedSteps: 1,
           totalSteps,
         });
@@ -107,7 +107,7 @@ export function runProjectMigrations(
     }
     while (version < CURRENT_PROJECT_VERSION) {
       const migration = migrationByVersion.get(version);
-      if (!migration || migration.toVersion !== version + 1) return null;
+      if (!migration || migration.toVersion <= version) return null;
       value = migration.migrate(value);
       version = migration.toVersion;
       appliedSteps.push(migration.id);
@@ -122,12 +122,12 @@ export function runProjectMigrations(
         // Progress observers must never make a valid document fail migration.
       }
     }
+    const doc = finalize(value);
+    return doc ? { doc, sourceVersion, appliedSteps } : null;
   } catch {
     return null;
   }
 
-  const doc = finalize(value);
-  return doc ? { doc, sourceVersion, appliedSteps } : null;
 }
 
 export type { ProjectMigrationOptions, ProjectMigrationProgress, ProjectMigrationResult } from './types.js';

@@ -1,6 +1,8 @@
 import type { TimelineItem, TimelineState, TrackId } from './types';
 import { selectedIdsOf } from './types';
 import { fitItemToDuration } from './clipFit';
+import { itemTickWindow, scaleTicks, timingPatch } from './reducerTickTiming';
+import { framePositionToTick, frameRateFromFps } from './ticks';
 import { splitItemKeyframes } from './keyframes';
 import { sourceWindowForTimelineRange } from './sourceLimit';
 import { unlinkItems } from './linkGroups';
@@ -83,6 +85,14 @@ export function splitTimelineItem(
         : {}),
     ...(keyframeParts ? { keyframes: keyframeParts[1] } : {}),
   };
+  const rate = frameRateFromFps(s.fps);
+  const window = itemTickWindow(item, rate);
+  const boundary = framePositionToTick(atFrame, rate);
+  const length = boundary - window.start;
+  Object.assign(left, timingPatch(window.start, length, playOrderParts
+    ? framePositionToTick(playOrderParts.leftSrcInFrame, rate) : window.source, rate));
+  Object.assign(right, timingPatch(boundary, window.end - boundary, wordDriven
+    ? framePositionToTick(right.srcInFrame ?? 0, rate) : window.source + scaleTicks(length, item.playbackRate ?? 1), rate));
   return [fitItemToDuration(left), fitItemToDuration(right)];
 }
 
@@ -142,13 +152,16 @@ export function applyOverwriteLaneAction(
         || !Number.isFinite(startFrame) || startFrame < 0
         || !Number.isFinite(action.item.durationInFrames) || action.item.durationInFrames < 1
         || state.items.some((item) => item.id === action.item.id)) return null;
-      const endFrame = startFrame + action.item.durationInFrames;
-      if (!Number.isFinite(endFrame)) return null;
-      const overlapsTargetLane = state.items.some((item) => item.track === targetTrackId
-        && item.startFrame < endFrame
-        && item.startFrame + item.durationInFrames > startFrame);
+      const clock = frameRateFromFps(state.fps);
+      const candidate = { ...action.item, startFrame };
+      const w = itemTickWindow(candidate, clock);
+      const overlapsTargetLane = state.items.some(item => {
+        if (item.track !== targetTrackId) return false;
+        const other = itemTickWindow(item, clock);
+        return other.start < w.end && w.start < other.end;
+      });
       if (overlapsTargetLane) return null;
-      const item = fitItemToDuration({ ...action.item, startFrame });
+      const item = fitItemToDuration({ ...candidate, ...timingPatch(w.start, w.duration, w.source, clock) });
       if (item.startFrame !== startFrame || item.durationInFrames !== action.item.durationInFrames) return null;
       return reconcileOverwriteLaneState({
         ...state,
@@ -186,9 +199,8 @@ export function applyOverwriteLaneAction(
         || (action.startFrame !== undefined && patch.startFrame !== action.startFrame)
         || (action.durationInFrames !== undefined && patch.durationInFrames !== action.durationInFrames)
         || (action.srcInFrame !== undefined && patch.srcInFrame !== action.srcInFrame)
-        || (patch.startFrame === target.startFrame
-          && patch.durationInFrames === target.durationInFrames
-          && patch.srcInFrame === target.srcInFrame)) return null;
+        || (patch.startTick === target.startTick && patch.durationTicks === target.durationTicks
+          && patch.srcInTick === target.srcInTick)) return null;
       const retimed = fitItemToDuration({ ...target, ...patch });
       const unlinked = unlinkItems({
         ...state,

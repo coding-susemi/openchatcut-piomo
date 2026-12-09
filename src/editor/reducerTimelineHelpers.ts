@@ -1,10 +1,12 @@
 import type { MediaAsset, MediaAssetRelinkPatch, TimelineItem, TimelineState, TrackId, TrackKind } from './types';
 import { defaultTrackId, timelineTrackIds, trackKind } from './types';
-import { remainingSourceFrames, sourceFramesToTimelineFrames, timelineFramesToSourceFrames } from './sourceLimit';
-import { editedFrames, itemEditOpts } from '../transcript/edit';
+import { sourceFramesToTimelineFrames, timelineFramesToSourceFrames } from './sourceLimit';
+import { editedFrames, itemEditOpts, keptTickSegments } from '../transcript/edit';
 import { hasOperationalTranscript } from '../transcript/types';
 import type { CaptionsData } from '../captions/types';
 import type { Action } from './reducerActions';
+import { floorDiv, framePositionToTick, frameRateFromFps, legacyNumberRatio, parseTickString } from './ticks';
+import { itemTickWindow, timingPatch } from './reducerTickTiming';
 
 const TRACK_KIND_ORDER: readonly TrackKind[] = ['caption', 'video', 'audio'];
 
@@ -135,33 +137,30 @@ export function contiguousFollowers(
 
 type RetimeAction = Extract<Action, { type: 'retime' }>;
 export type OverwriteLaneAction = Extract<Action, { type: 'add' | 'retime' | 'remove' | 'split' }>;
-type RetimePatch = Pick<TimelineItem, 'startFrame' | 'durationInFrames' | 'srcInFrame'>;
+type RetimePatch = ReturnType<typeof timingPatch>;
 
 export function retimePatchForItem(s: TimelineState, target: TimelineItem, action: RetimeAction): RetimePatch {
-  // Timeline-domain values are integral frames; round action inputs so a
-  // fractional tool argument never enters the document. srcInFrame stays
-  // unrounded: the source domain is legitimately fractional under playbackRate.
-  let srcInFrame = action.srcInFrame === undefined ? target.srcInFrame : Math.max(0, action.srcInFrame);
-  let durationInFrames = Math.max(1, action.durationInFrames === undefined
-    ? target.durationInFrames
-    : Math.round(action.durationInFrames));
+  const rate = frameRateFromFps(s.fps);
+  const old = itemTickWindow(target, rate);
+  const value = (ticks: string | undefined, frames: number | undefined, fallback: bigint) =>
+    ticks !== undefined ? parseTickString(ticks) : frames === undefined ? fallback : framePositionToTick(frames, rate);
+  const start = value(action.startTick, action.startFrame === undefined ? undefined : Math.max(0, action.startFrame), old.start);
+  let duration = value(action.durationTicks, action.durationInFrames, old.duration);
+  let source = value(action.srcInTick, action.srcInFrame, old.source);
+  let limit: bigint | undefined;
   if (target.kind === 'audio' && hasOperationalTranscript(target)) {
-    const total = editedFrames(
-      target.transcript,
-      new Set(target.deletedWordIdx ?? []),
-      s.fps,
-      itemEditOpts(target),
-    );
-    srcInFrame = Math.min(srcInFrame ?? 0, Math.max(0, total - 1));
-    durationInFrames = Math.min(durationInFrames, Math.max(1, total - srcInFrame));
+    limit = keptTickSegments(target.transcript, new Set(target.deletedWordIdx), s.fps, itemEditOpts(target))
+      .reduce((sum, run) => sum + run.duration, 0n);
+    if (limit === 0n) limit = framePositionToTick(1, rate);
+    if (source >= limit) source = limit - 1n;
+  } else if (target.kind === 'video' || target.kind === 'audio') {
+    const asset = s.assets?.find(a => target.sourceAssetId ? a.id === target.sourceAssetId : a.src === target.src);
+    if (asset?.durationInFrames) limit = framePositionToTick(asset.durationInFrames, rate);
+  } else if (target.designDurationInFrames) limit = framePositionToTick(target.designDurationInFrames, rate);
+  if (limit !== undefined) {
+    const speed = legacyNumberRatio(target.playbackRate ?? 1);
+    const cap = floorDiv((limit - source) * speed.den, speed.num);
+    if (duration > cap) duration = cap;
   }
-  const sourceLimit = remainingSourceFrames(target, srcInFrame ?? 0, s.assets);
-  if (sourceLimit !== null) durationInFrames = Math.min(durationInFrames, sourceLimit);
-  return {
-    startFrame: Math.max(0, action.startFrame === undefined
-      ? target.startFrame
-      : Math.round(action.startFrame)),
-    durationInFrames,
-    srcInFrame,
-  };
+  return timingPatch(start, duration, source, rate);
 }

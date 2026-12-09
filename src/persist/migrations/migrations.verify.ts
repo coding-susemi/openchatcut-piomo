@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { CURRENT_PROJECT_VERSION } from '../../../shared/project-version';
-import { loadProject, migrateProjectDoc, resetProjectStoreMemory } from '../projectStore';
+import { loadProject, migrateProjectDoc, resetProjectStoreMemory, saveProject } from '../projectStore';
 import { parseProjectEnvelope, PROJECT_EXPORT_FORMAT } from '../projectTransfer';
-import { kvGet, kvSet } from '../sharedKv';
+import { configureSharedKvBackend, kvGet, kvSet } from '../sharedKv';
 import { listTemplates } from '../templateStore';
 import { listVersions } from '../versionStore';
 import { runProjectMigrations } from './index';
@@ -23,8 +23,8 @@ import { verifySourceMetadataMigration } from './migrations.verify.source-metada
   });
   assert.ok(migrated);
   assert.equal(migrated.doc.version, CURRENT_PROJECT_VERSION);
-  assert.deepEqual(migrated.appliedSteps, ['v1-to-v2', 'v2-to-v3']);
-  assert.deepEqual(progress, [[1, 2, 1, 2], [2, 3, 2, 2]]);
+  assert.deepEqual(migrated.appliedSteps, ['v1-to-v2', 'v2-to-v3', 'v3-to-v8']);
+  assert.deepEqual(progress, [[1, 2, 1, 3], [2, 3, 2, 3], [3, 8, 3, 3]]);
   assert.deepEqual(migrated.doc.assets.map((asset) => asset.id), ['asset_video', 'asset_audio']);
   assert.equal(migrated.doc.assets[0].name, 'interview.mp4', 'project-level asset wins duplicate ids');
   assert.equal(migrated.doc.assets[0].folderId, undefined, 'missing folders are detached');
@@ -46,7 +46,7 @@ import { verifySourceMetadataMigration } from './migrations.verify.source-metada
 {
   const migrated = runProjectMigrations(v2);
   assert.ok(migrated);
-  assert.deepEqual(migrated.appliedSteps, ['v2-to-v3']);
+  assert.deepEqual(migrated.appliedSteps, ['v2-to-v3', 'v3-to-v8']);
   assert.equal(migrated.doc.timelines[0].items[0].track, 'track_tl_fixture_2');
 }
 
@@ -70,9 +70,9 @@ import { verifySourceMetadataMigration } from './migrations.verify.source-metada
     onProgress: (event) => progress.push([event.fromVersion, event.toVersion]),
   });
   assert.ok(migrated);
-  assert.deepEqual(migrated.appliedSteps, []);
-  assert.deepEqual(progress, [], 'current V3 documents never show migration progress');
-  assert.deepEqual(migrated.doc, v3);
+  assert.deepEqual(migrated.appliedSteps, ['v3-to-v8']);
+  assert.deepEqual(progress, [[3, 8]]);
+  assert.deepEqual(runProjectMigrations(migrated.doc)?.appliedSteps, []);
 }
 // V0.1.9 accepted V3 by validating the then-required core shape and ignored
 // additional object properties. This faithful reader proves new optional fields
@@ -117,7 +117,7 @@ const parseWithV019Reader = (value: unknown): object | null => {
   assert.equal(parseWithV019Reader(v3V019Compatible), v3V019Compatible);
   const migrated = runProjectMigrations(v3V019Compatible);
   assert.ok(migrated);
-  assert.equal(parseWithV019Reader(migrated.doc), migrated.doc);
+  assert.equal(parseWithV019Reader(migrated.doc), null, 'old readers must reject the new schema label');
   const compatDoc = migrated.doc as unknown as Record<string, unknown>;
   const compatTimeline = migrated.doc.timelines[0] as unknown as Record<string, unknown>;
   const compatAsset = migrated.doc.assets[0] as unknown as Record<string, unknown>;
@@ -157,7 +157,7 @@ for (const [version, source] of [[4, v4], [5, v5], [6, v6], [7, v6]] as const) {
   const sourceSnapshot = JSON.stringify(input);
   const migrated = runProjectMigrations(input);
   assert.ok(migrated);
-  assert.deepEqual(migrated.appliedSteps, [`dev-v${version}-to-v3`]);
+  assert.deepEqual(migrated.appliedSteps, [`dev-v${version}-to-v3`, 'v3-to-v8']);
   assert.equal(migrated.doc.version, CURRENT_PROJECT_VERSION);
   assert.deepEqual((migrated.doc as unknown as Record<string, unknown>).topLevelSentinel, { preserve: true });
   assert.deepEqual(
@@ -271,7 +271,7 @@ for (const [preset, expectedStrength] of [
   const { sourceRevision: assetRevision, ...assetWithoutRevision } = migrated.doc.assets[0]!;
   const { sourceRevision: itemRevision, ...itemWithoutRevision } = migrated.doc.timelines[0]!.items[0]!;
   assert.deepEqual(assetWithoutRevision, legacyAsset, 'valid V3 asset data survives normalization unchanged');
-  assert.deepEqual(itemWithoutRevision, legacyItem, 'valid V3 item data survives normalization unchanged');
+  assert.deepEqual(itemWithoutRevision, { ...legacyItem, startTick: '0', srcInTick: '0', durationTicks: '762048000000' }, 'valid V3 item data survives normalization unchanged');
   assert.ok(assetRevision);
   assert.equal(itemRevision, assetRevision, 'normalization derives one shared source revision without inventing a content hash');
   assert.equal(Object.hasOwn(migrated.doc.assets[0]!, 'sourceContentHash'), false);
@@ -323,7 +323,7 @@ await verifySourceMetadataMigration();
   }), { onProgress: (event) => progress.push([event.fromVersion, event.toVersion]) });
   assert.ok('envelope' in parsed);
   if ('envelope' in parsed) assert.equal(parsed.envelope.doc.version, CURRENT_PROJECT_VERSION);
-  assert.deepEqual(progress, [[2, 3]]);
+  assert.deepEqual(progress, [[2, 3], [3, 8]]);
 }
 
 // Project reads normalize in memory without eagerly rewriting stored bytes.
@@ -335,7 +335,7 @@ await verifySourceMetadataMigration();
     onProgress: (event) => progress.push([event.fromVersion, event.toVersion]),
   });
   assert.equal(loaded?.version, CURRENT_PROJECT_VERSION);
-  assert.deepEqual(progress, [[1, 2], [2, 3]]);
+  assert.deepEqual(progress, [[1, 2], [2, 3], [3, 8]]);
   assert.deepEqual(await kvGet('project:fixture-v1'), v1, 'successful read migration leaves source bytes untouched');
 
   const broken = { version: 2, timelines: [], activeTimelineId: '' };
@@ -384,4 +384,50 @@ await verifySourceMetadataMigration();
   );
 }
 
+for (const [i, input] of [v1, v2, v3, v4, v5, v6, { ...v6 as object, version: 7 }].entries()) {
+  const result = runProjectMigrations(input)!;
+  assert.equal(result.doc.version, 8);
+  console.log(`v${i + 1} -> ${result.appliedSteps.join(' -> ')}: v8`);
+}
+{
+  const current = runProjectMigrations(v3V019Compatible)!.doc;
+  assert.equal(runProjectMigrations({ ...current, version: 9 }), null);
+  const malformed = structuredClone(current);
+  malformed.timelines[0]!.items[0]!.startTick = '00';
+  assert.equal(runProjectMigrations(malformed), null);
+  current.timelines[0]!.items[0]!.startTick = '10973491200000000';
+  assert.equal(runProjectMigrations(current)!.doc.timelines[0]!.items[0]!.startTick, '10973491200000000');
+}
+{
+  resetProjectStoreMemory();
+  const data = new Map<string, unknown>([['project:legacy', v3]]);
+  const writes: string[] = [];
+  let fail = true;
+  configureSharedKvBackend({
+    async get<T>(key: string) { return data.get(key) as T | undefined; },
+    async set(key, value) {
+      if (fail && key.startsWith('backup-v3:')) throw Error('backup full');
+      writes.push(key); data.set(key, value);
+    },
+    async keys() { return [...data.keys()]; }, async delete(key) { data.delete(key); },
+    async writeAgentRuntime() { throw Error('unexpected'); }, async updateAgentRunLease() { throw Error('unexpected'); },
+  });
+  try {
+    const loaded = await loadProject('legacy');
+    assert.ok(loaded);
+    assert.equal(writes.length, 0);
+    assert.equal((await saveProject('legacy', loaded)).status, 'failed');
+    assert.deepEqual(writes, []);
+    assert.equal(data.get('project:legacy'), v3);
+    fail = false;
+    assert.equal((await saveProject('legacy', loaded)).status, 'saved');
+    const raw = data.get('backup-v3:legacy');
+    assert.equal(raw, JSON.stringify(v3));
+    const reopened = await loadProject('legacy');
+    assert.deepEqual(reopened, loaded);
+    assert.equal((await saveProject('legacy', reopened!)).status, 'saved');
+    assert.equal(writes.filter(k => k === 'backup-v3:legacy').length, 1);
+    console.log(`Read-only load: 0 bytes written; failed backup: 0 writes, v3 intact; first save: ${Buffer.byteLength(String(raw))} original JSON bytes backed up; reopen: 0 duplicate backups.`);
+  } finally { resetProjectStoreMemory(); }
+}
 console.log('project migrations verification passed');

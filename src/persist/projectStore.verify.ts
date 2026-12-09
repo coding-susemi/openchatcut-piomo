@@ -8,6 +8,7 @@ import {
   listProjects,
   loadChat,
   loadProjectForEditing,
+  saveProject,
   purgeProject,
   renameProject,
   resetProjectStoreMemory,
@@ -20,7 +21,8 @@ import {
   type ProjectMeta,
 } from './projectStoreCoordinators';
 import { pendingAutosaveAfterObservation, recoverFailedAutosave } from './autosaveRecovery';
-import { kvKeys, kvSet } from './sharedKv';
+import { configureSharedKvBackend, kvKeys, kvSet } from './sharedKv';
+import { v3V019Compatible } from './migrations/migrations.verify.fixtures';
 import {
   MAX_AUTOMATIC_VERSIONS,
   listVersions,
@@ -439,4 +441,42 @@ assert.equal(
   await purgeProject(meta.id);
 }
 
+{
+  resetProjectStoreMemory();
+  const key = 'project:backup-probe', backup = 'backup-v3:backup-probe';
+  const bytes = JSON.stringify(v3V019Compatible);
+  const entries = new Map<string, string>([[key, bytes]]);
+  const attempts: string[] = [];
+  let writtenBytes = 0;
+  configureSharedKvBackend({
+    async get<T>(name: string) {
+      const raw = entries.get(name);
+      return raw === undefined ? undefined : JSON.parse(raw) as T;
+    },
+    async set(name, value) {
+      attempts.push(name);
+      if (name === backup) throw Error('backup storage unavailable');
+      const raw = JSON.stringify(value);
+      writtenBytes += Buffer.byteLength(raw);
+      entries.set(name, raw);
+    },
+    async keys() { return [...entries.keys()]; },
+    async delete() { throw Error('unexpected delete'); },
+    async writeAgentRuntime() { throw Error('unexpected runtime write'); },
+    async updateAgentRunLease() { throw Error('unexpected lease'); },
+  });
+  try {
+    const opened = await loadProjectForEditing('backup-probe');
+    assert.equal(opened.status, 'ok');
+    if (opened.status !== 'ok') throw Error('could not open stored v3');
+    assert.equal(opened.doc.version, 8);
+    assert.deepEqual(attempts, [], 'read-only hydration never calls set');
+    assert.equal(writtenBytes, 0);
+    assert.equal((await saveProject('backup-probe', opened.doc)).status, 'failed');
+    assert.deepEqual(attempts, [backup], 'backup failure must precede any document or index write');
+    assert.equal(writtenBytes, 0);
+    assert.equal(entries.get(key), bytes, 'stored v3 JSON remains byte-identical');
+    console.log(`projectStore: read-only v3 = 0 writes; failed backup = 0 bytes written; ${Buffer.byteLength(bytes)} v3 bytes intact`);
+  } finally { resetProjectStoreMemory(); }
+}
 console.log('projectStore.verify: ok');

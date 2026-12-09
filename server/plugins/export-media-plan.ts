@@ -24,6 +24,22 @@ import {
 import { resolveProductAsset } from '../product-assets.ts';
 import { safePublicFetch } from '../safe-public-fetch.ts';
 import { materializeExportReferences } from './export-reference-materialization.ts';
+import { tickAudioOutput, type TickAudioOutput } from '../../src/editor/tickAudioOutput.ts';
+import type { TimelineItem } from '../../src/editor/clipTypes.ts';
+
+function exportAudioWindows(snapshot: unknown) {
+  const windows: { itemId: string; timelineId?: string; output: TickAudioOutput }[] = [];
+  if (!snapshot || typeof snapshot !== 'object') return windows;
+  const timelines = 'timelines' in snapshot && Array.isArray(snapshot.timelines) ? snapshot.timelines : [snapshot];
+  for (const timeline of timelines) {
+    if (!timeline || !Array.isArray(timeline.items) || !(timeline.fps > 0)) continue;
+    for (const item of timeline.items as TimelineItem[]) {
+      if (!item.src || (item.kind !== 'audio' && item.kind !== 'video')) continue;
+      windows.push({ itemId: item.id, timelineId: timeline.id, output: tickAudioOutput(item, timeline.fps) });
+    }
+  }
+  return windows;
+}
 
 const MAX_MATERIALIZED_MEDIA_BYTES = 10 * 1024 * 1024 * 1024;
 const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
@@ -63,7 +79,7 @@ export interface ServerExportMediaOptions {
 
 export interface MaterializedServerExportMedia<Value> {
   readonly snapshot: Value;
-  readonly plan: ExportMediaPlan;
+  readonly plan: ExportMediaPlan & { audioWindows: ReturnType<typeof exportAudioWindows> };
   readonly localPaths: readonly string[];
   cleanup(): Promise<void>;
 }
@@ -386,7 +402,7 @@ export async function materializeServerExportMedia<Value>(
   options: ServerExportMediaOptions = {},
 ): Promise<MaterializedServerExportMedia<Value>> {
   options.signal?.throwIfAborted();
-  const plan = collectExportMediaPlan(snapshot);
+  const plan = { ...collectExportMediaPlan(snapshot), audioWindows: exportAudioWindows(snapshot) };
   options.signal?.throwIfAborted();
   if (plan.issues.length > 0) throw preflightFailure(plan.issues);
   const resolved = resolvedOptions(options);

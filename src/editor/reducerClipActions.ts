@@ -4,6 +4,8 @@ import { hasOperationalTranscript } from '../transcript/types';
 import { capFade } from './clipFit';
 import { scaleItemKeyframes, upsertKeyframe } from './keyframes';
 import { sourceSpanForSpeed } from './sourceLimit';
+import { itemTickWindow, scaleTicks, timingPatch } from './reducerTickTiming';
+import { frameRateFromFps, parseTickString, toTickString } from './ticks';
 import { coerceKeyframeValue, supportsKeyframeProperty } from './keyframeRegistry';
 import { planSlip } from './slip';
 import { createMediaSourceRevision } from './mediaSourceRevision';
@@ -100,8 +102,9 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       return moveItemWithGroups(
         s,
         a.id,
-        Math.max(0, Math.round(a.startFrame ?? target.startFrame)),
+        Math.max(0, a.startFrame ?? target.startFrame),
         a.track,
+        a.startTick,
       );
     }
     case 'retime': {
@@ -112,20 +115,19 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       const target = s.items.find((it) => it.id === a.id);
       if (!target) return s;
       const targetPatch = retimePatchForItem(s, target, a);
-      const oldEnd = target.startFrame + target.durationInFrames;
-      const newEnd = targetPatch.startFrame + targetPatch.durationInFrames;
-      const deltaEnd = newEnd - oldEnd;
+      const clock = frameRateFromFps(s.fps);
+      const deltaEnd = itemTickWindow({ ...target, ...targetPatch }, clock).end - itemTickWindow(target, clock).end;
       // ripple retime: when the clip's right edge moves, shift later same-track clips
       // by the same delta (shorten = close gap; lengthen = push).
       const linkedIds = new Set(linkedItemIds(s, [a.id]));
       const grouped = retimeItemWithGroups(s, a.id, targetPatch);
       if (!grouped) return s;
-      if (!a.ripple || deltaEnd === 0) return grouped;
+      if (!a.ripple || deltaEnd === 0n) return grouped;
       const linkedMembers = s.items.filter((item) => linkedIds.has(item.id));
       const shifts = new Map(s.items
         .filter((item) => !linkedIds.has(item.id) && linkedMembers.some((member) =>
           item.track === member.track
-          && item.startFrame >= member.startFrame + member.durationInFrames))
+          && itemTickWindow(item, clock).start >= itemTickWindow(member, clock).end))
         .map((item) => [item.id, deltaEnd]));
       return applyRippleShifts(grouped, shifts, linkedIds) ?? s;
     }
@@ -227,12 +229,18 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
       // the already-rounded duration × old rate: that derivation fed each step's rounding
       // error into the next and a slider sweep did not come back to the original cut.
       const sourceSpan = sourceSpanForSpeed(target);
-      const durationInFrames = Math.max(1, Math.round(sourceSpan / rate));
+      const clock = frameRateFromFps(s.fps), w = itemTickWindow(target, clock);
+      const saved = target.speedSpanTicks === undefined ? undefined : parseTickString(target.speedSpanTicks);
+      const oldRate = target.playbackRate ?? 1;
+      const span = saved !== undefined && scaleTicks(saved, oldRate, true) === w.duration
+        ? saved : scaleTicks(w.duration, oldRate);
+      const exact = timingPatch(w.start, scaleTicks(span, rate, true), w.source, clock);
+      const durationInFrames = exact.durationInFrames;
       const oldEnd = target.startFrame + target.durationInFrames;
-      const deltaEnd = (target.startFrame + durationInFrames) - oldEnd;
+      const deltaTicks = parseTickString(exact.durationTicks) - w.duration;
       // The right edge moves with the speed → push the following same-track clip to fill in/get out of the way. Push only the closest continuous chain:
       // The gap intentionally left by the user is the boundary. One speed change should not drag away everything behind the entire track.
-      const rippled = deltaEnd === 0 ? null : contiguousFollowers(s.items, target.track, oldEnd);
+      const rippled = deltaTicks === 0n ? null : contiguousFollowers(s.items, target.track, oldEnd);
       return {
         ...s,
         items: s.items.map((it) => {
@@ -241,12 +249,14 @@ export function applyClipAction(s: TimelineState, a: Action): TimelineState | un
               ...it,
               playbackRate: rate,
               speedSpan: sourceSpan,
-              durationInFrames,
+              speedSpanTicks: toTickString(span),
+              ...exact,
               ...(it.keyframes ? { keyframes: scaleItemKeyframes(it.keyframes, durationInFrames / it.durationInFrames) } : {}),
             };
           }
           if (rippled?.has(it.id)) {
-            return { ...it, startFrame: Math.max(0, it.startFrame + deltaEnd) };
+            const follower = itemTickWindow(it, clock);
+            return { ...it, ...timingPatch(follower.start + deltaTicks, follower.duration, follower.source, clock) };
           }
           return it;
         }),

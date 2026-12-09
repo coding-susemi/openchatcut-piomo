@@ -7,7 +7,8 @@ export {
 export type { ChatLoadResult, PersistedChat } from './projectStoreChat';
 import { resetChatWriteQueues } from './chat-persist';
 import type { ProjectDoc, TimelineState } from '../editor/types';
-import { CURRENT_PROJECT_VERSION } from '../../shared/project-version';
+import { CURRENT_PROJECT_VERSION, PROJECT_TIMEBASE } from '../../shared/project-version';
+import { v8Timeline } from './migrations/v3-to-v8';
 import {
   kvGet as idbGet,
   kvKeys as idbKeys,
@@ -44,7 +45,7 @@ async function persistProjectSnapshot(
   doc: ProjectDoc,
 ): Promise<{ saved: boolean; indexUpdated: boolean }> {
   try {
-    await idbSet(projectKey(id), doc);
+    await idbSet(projectKey(id), v8Snapshot(doc));
   } catch {
     return { saved: false, indexUpdated: false };
   }
@@ -65,6 +66,10 @@ async function persistProjectSnapshot(
 
 export const projectSaveCoordinator = new SaveCoordinator(persistProjectSnapshot);
 
+function v8Snapshot(doc: ProjectDoc): ProjectDoc {
+  return { ...doc, version: CURRENT_PROJECT_VERSION, timebase: PROJECT_TIMEBASE, timelines: doc.timelines.map(tl => v8Timeline(tl)) };
+}
+
 /** Test helper: wipe in-memory fallback (no-op when IDB is real). */
 export function resetProjectStoreMemory(): void {
   projectSaveCoordinator.reset();
@@ -81,13 +86,13 @@ export function docFromTimeline(ts: TimelineState, name = '序列 1'): ProjectDo
   const id = tlId();
   const { assets = [], ...state } = ts;
   const timeline = normalizeTimelineTracks({ ...state, id, name, order: 0 });
-  return {
+  return v8Snapshot({
     version: CURRENT_PROJECT_VERSION,
     assets: dedupeAssets(assets),
     mediaFolders: [],
     timelines: [timeline],
     activeTimelineId: id,
-  };
+  });
 }
 
 /** The sole public boundary for persisted documents, imports, templates and snapshots. */
@@ -212,7 +217,7 @@ export async function createProject(
     updatedAt: now(),
     ...(opts?.description ? { description: opts.description } : {}),
   };
-  await idbSet(projectKey(meta.id), doc);
+  await idbSet(projectKey(meta.id), v8Snapshot(doc));
   await mutateProjectIndex((index) => ({
     next: [meta, ...index.filter((entry) => entry.id !== meta.id)],
     value: undefined,

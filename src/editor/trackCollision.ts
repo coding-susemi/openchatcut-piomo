@@ -1,4 +1,6 @@
 import type { TimelineItem, TimelineState, TrackId } from './types';
+import { frameRateFromFps, compareTicks, floorDiv, ceilDiv, TICKS_PER_SECOND } from './ticks';
+import { itemTickWindow } from './reducerTickTiming';
 
 interface MoveDeltaBounds {
   min?: number;
@@ -67,12 +69,15 @@ export function clampMoveDeltaToTrackGaps(
   const min = Math.max(bounds.min ?? Number.NEGATIVE_INFINITY, ...moving.map((item) => -item.startFrame));
   const max = bounds.max ?? Number.POSITIVE_INFINITY;
   const intervals: DeltaInterval[] = [];
+  const rate = frameRateFromFps(state.fps), den = TICKS_PER_SECOND * rate.den;
   for (const item of moving) {
+    const w = itemTickWindow(item, rate);
     for (const obstacle of state.items) {
       if (movingIds.has(obstacle.id) || obstacle.track !== item.track) continue;
+      const o = itemTickWindow(obstacle, rate);
       const interval = {
-        min: obstacle.startFrame - item.startFrame - item.durationInFrames + 1,
-        max: obstacle.startFrame + obstacle.durationInFrames - item.startFrame - 1,
+        min: Number(floorDiv((o.start - w.end) * rate.num, den)) + 1,
+        max: Number(ceilDiv((o.end - w.start) * rate.num, den)) - 1,
       };
       if (interval.min <= interval.max) intervals.push(interval);
     }
@@ -80,7 +85,8 @@ export function clampMoveDeltaToTrackGaps(
   return projectMoveDelta(mergeIntervals(intervals), requestedDelta, min, max);
 }
 
-function trackOverlapPairs(items: readonly TimelineItem[]): Set<string> {
+function trackOverlapPairs(items: readonly TimelineItem[], fps: number): Set<string> {
+  const rate = frameRateFromFps(fps);
   const byTrack = new Map<TrackId, TimelineItem[]>();
   for (const item of items) {
     const lane = byTrack.get(item.track) ?? [];
@@ -89,13 +95,14 @@ function trackOverlapPairs(items: readonly TimelineItem[]): Set<string> {
   }
   const pairs = new Set<string>();
   for (const [track, lane] of byTrack) {
-    const ordered = lane.toSorted((left, right) => left.startFrame - right.startFrame);
+    const ordered = lane.map(item => ({ id: item.id, ...itemTickWindow(item, rate) }))
+      .sort((left, right) => compareTicks(left.start, right.start));
     for (let left = 0; left < ordered.length; left += 1) {
       const leftItem = ordered[left]!;
-      const leftEnd = leftItem.startFrame + leftItem.durationInFrames;
+      const leftEnd = leftItem.end;
       for (let right = left + 1; right < ordered.length; right += 1) {
         const rightItem = ordered[right]!;
-        if (rightItem.startFrame >= leftEnd) break;
+        if (rightItem.start >= leftEnd) break;
         const ids = [leftItem.id, rightItem.id].toSorted();
         pairs.add(`${track}\u0000${ids[0]}\u0000${ids[1]}`);
       }
@@ -107,6 +114,6 @@ function trackOverlapPairs(items: readonly TimelineItem[]): Set<string> {
 /** Reject only overlap pairs newly created by an edit; legacy pairs remain loadable. */
 export function introducesTrackOverlap(before: TimelineState, after: TimelineState): boolean {
   if (before.items === after.items) return false;
-  const existing = trackOverlapPairs(before.items);
-  return [...trackOverlapPairs(after.items)].some((pair) => !existing.has(pair));
+  const existing = trackOverlapPairs(before.items, before.fps);
+  return [...trackOverlapPairs(after.items, after.fps)].some((pair) => !existing.has(pair));
 }

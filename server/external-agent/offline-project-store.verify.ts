@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isolateVerifyHome } from '../../shared/verify-home.ts';
-import { CURRENT_PROJECT_VERSION } from '../../shared/project-version.ts';
+import { CURRENT_PROJECT_VERSION, PROJECT_TIMEBASE } from '../../shared/project-version.ts';
 import {
   checkpointExternalEditSession,
   createExternalEditSession,
@@ -14,6 +14,7 @@ import type { BrowserOwnershipClaimResult } from './project-edit-ownership.ts';
 function projectDoc(width = 1920, height = 1080): ProjectDoc {
   return {
     version: CURRENT_PROJECT_VERSION,
+    timebase: PROJECT_TIMEBASE,
     assets: [],
     mediaFolders: [],
     activeTimelineId: 'timeline-1',
@@ -24,7 +25,11 @@ function projectDoc(width = 1920, height = 1080): ProjectDoc {
       fps: 30,
       width,
       height,
-      items: [],
+      items: [{
+        id: 'sample-cut', track: 'track-v1', name: 'Sample cut', kind: 'video',
+        startFrame: 0, durationInFrames: 1, srcInFrame: 0.00125,
+        startTick: '5292000', durationTicks: '8472492000', srcInTick: '10584000',
+      }],
       selectedId: null,
       trackOrder: ['track-v1'],
       tracks: { 'track-v1': { kind: 'video' } },
@@ -133,6 +138,10 @@ try {
   ownership = committed.ownership;
   const saved = await getStoredEntry(`project:${projectId}`);
   assert.deepEqual(saved.value, projectDoc(1080, 1920));
+  const persisted = saved.value as ProjectDoc;
+  const cut = persisted.timelines[0]!.items[0]!;
+  assert.deepEqual([persisted.timebase, cut.startTick, cut.durationTicks, cut.srcInTick],
+    ['254016000000', '5292000', '8472492000', '10584000'], 'SQLite retains the v8 clock and sub-frame cuts as decimal strings');
   const versions = entryArray((await getStoredEntry(`versions:${projectId}`)).value);
   assert.equal(versions.length, 2);
   assert(versions[0] && typeof versions[0] === 'object' && 'automatic' in versions[0]);

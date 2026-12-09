@@ -26,6 +26,7 @@ import { hasOperationalTranscript } from '../../transcript/types';
 import { isWindowedMotionGraphic } from '../../editor/motionGraphicTime';
 import { SNAP_PX, type Drag, type DragMode, type EditMode } from './timelineUtil';
 import { commitTimelineDragGesture, predecessorRightEdge } from './timelineDragCommit';
+import { fineDragRate } from './timelineTickDrag';
 export { commitTimelineDragGesture } from './timelineDragCommit';
 
 export interface PenDrag {
@@ -96,6 +97,11 @@ export function useTimelinePointer(deps: PointerDeps) {
   const gestureSnapPoints = useRef<SnapPoint[]>([]);
   const pendingMove = useRef<{ clientX: number; clientY: number } | null>(null);
   const pointerMoveRaf = useRef(0);
+  const fineTrimActive = useRef(false);
+  const pendingRate = useRef<{ abort: AbortController; value?: number; ready: Promise<number | null> } | null>(null);
+  const currentItems = useRef(state.items);
+  useEffect(() => { currentItems.current = state.items; }, [state.items]);
+  useEffect(() => () => pendingRate.current?.abort.abort(), []);
 
   const startPick = (e: React.PointerEvent, origin: TimelinePickDrag['origin'], item?: TimelineItem) => {
     e.stopPropagation();
@@ -161,6 +167,19 @@ export function useTimelinePointer(deps: PointerDeps) {
     gestureSnapPoints.current = sortTimelineSnapPoints(
       collectTimelineSnapPoints(state, { excludeItemIds: excluded }),
     );
+    fineTrimActive.current = e.altKey && editMode !== 'rate-stretch' && (mode === 'trim-left' || mode === 'trim-right');
+    pendingRate.current?.abort.abort();
+    pendingRate.current = null;
+    const fineItem = fineTrimActive.current && state.items.find(item => item.id === id);
+    if (fineItem && !fineItem.sourceSampleRateHz) {
+      const abort = new AbortController();
+      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(8000)]);
+      const ready = fineDragRate(fineItem, signal).then(hz => {
+        if (pendingRate.current?.abort === abort) pendingRate.current.value = hz;
+        return hz;
+      }).catch(() => null);
+      pendingRate.current = { abort, ready };
+    }
     setDrag({ id, mode, baseStart, baseDur, baseTrack, baseSrcIn, startX: e.clientX, deltaF: 0, targetTrack: baseTrack, snapAt: null });
   };
   // All snap targets come from the editor snap registry. Group moves exclude
@@ -240,6 +259,12 @@ export function useTimelinePointer(deps: PointerDeps) {
     }
     const currentDrag = dragRef.current;
     if (!currentDrag) return;
+    if (fineTrimActive.current) {
+      const item = state.items.find(it => it.id === currentDrag.id);
+      const deltaF = Math.round(clientX - currentDrag.startX) * state.fps / (item?.sourceSampleRateHz ?? pendingRate.current?.value ?? 48000);
+      setDrag({ ...currentDrag, deltaF, snapAt: null }, publish);
+      return;
+    }
     const rawDelta = Math.round((clientX - currentDrag.startX) / px);
     if (currentDrag.mode === 'slip') {
       setDrag({ ...currentDrag, deltaF: rawDelta, targetTrack: currentDrag.baseTrack, snapAt: null }, publish);
@@ -281,6 +306,8 @@ export function useTimelinePointer(deps: PointerDeps) {
     pointerMoveRaf.current = requestAnimationFrame(() => flushPointerMove(true));
   };
   const cancelPointerGesture = useCallback(() => {
+    pendingRate.current?.abort.abort();
+    pendingRate.current = null;
     if (pointerMoveRaf.current) cancelAnimationFrame(pointerMoveRaf.current);
     pointerMoveRaf.current = 0;
     pendingMove.current = null;
@@ -394,7 +421,15 @@ export function useTimelinePointer(deps: PointerDeps) {
       );
       if (next !== state) commands.applyState(next);
     } else {
-      commitTimelineDragGesture(state, commands, currentDrag, editMode);
+      const pixels = fineTrimActive.current ? event.clientX - currentDrag.startX : undefined;
+      const probe = pendingRate.current;
+      if (pixels !== undefined && probe) {
+        void probe.ready.then(hz => {
+          if (hz && !probe.abort.signal.aborted && currentItems.current === state.items) {
+            commitTimelineDragGesture(state, commands, currentDrag, editMode, pixels, hz);
+          }
+        });
+      } else commitTimelineDragGesture(state, commands, currentDrag, editMode, pixels);
     }
     snapHold.current = null;
     gestureSnapPoints.current = [];

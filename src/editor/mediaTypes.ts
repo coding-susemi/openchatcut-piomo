@@ -29,6 +29,7 @@ export interface SourceClockMetadata {
 }
 
 export interface MediaAsset extends TranscriptCarrier {
+  sourceSampleRateHz?: number;
   id: string;
   name: string;
   /** Immutable filename captured from the source before internal UUID renaming. */

@@ -12,6 +12,9 @@ import {
 } from '../editor/types';
 import { itemEditOpts, itemWindow, keptSegments } from '../transcript/edit';
 import { hasOperationalTranscript } from '../transcript/types';
+import { keptTickSegments } from '../transcript/edit';
+import { frameRateFromFps, legacyNumberRatio, parseTickString, TICKS_PER_SECOND } from '../editor/ticks';
+import { itemTickWindow } from '../editor/reducerTickTiming';
 import { sourceWindowForTimelineRange, timelineFramesToSourceFrames } from '../editor/sourceLimit';
 import { motionGraphicRenderFilename, motionGraphicRenderKey } from './motionGraphicRefs';
 import { safeSourceFilename, stripInvalidXml10Characters } from '../media/sourceFilename';
@@ -279,7 +282,14 @@ function retimeOf(item: TimelineItem, fps: number, start: ExportMediaStart | und
   const sourceFrames = retimeSourceFrames(item);
   if (!Number.isFinite(sourceFrames) || sourceFrames <= 0) return null;
   // The same floor timelineFramesToSourceFrames applies to playback.
-  const times = retimedClipTimes(start, item.srcInFrame ?? 0, item.durationInFrames, Math.max(0.01, rate), fps);
+  let times = retimedClipTimes(start, item.srcInFrame ?? 0, item.durationInFrames, Math.max(0.01, rate), fps);
+  if (item.durationTicks !== undefined) {
+    const w = itemTickWindow(item, frameRateFromFps(fps)), speed = legacyNumberRatio(rate);
+    const seconds = (n: bigint, d: bigint) => mediaTime(start, { num: n, den: d * TICKS_PER_SECOND }, 1);
+    times = { origin: mediaStartTime(start), start: seconds(w.source * speed.den, speed.num),
+      endTime: seconds(w.source * speed.den + w.duration * speed.num, speed.num),
+      endValue: seconds(w.source * speed.den + w.duration * speed.num, speed.den) };
+  }
   return {
     start: times.start,
     xml: [
@@ -300,8 +310,9 @@ function itemToSpineElement(
   renderedMotionGraphics: Map<string, RenderedMotionGraphicInfo>,
   backgroundFillActive: boolean,
 ): string {
-  const offset = rationalTime(item.startFrame, fps);
-  const duration = rationalTime(item.durationInFrames, fps);
+  const tickTime = (ticks: bigint, start?: ExportMediaStart) => mediaTime(start, { num: ticks, den: TICKS_PER_SECOND }, 1);
+  const offset = item.startTick === undefined ? rationalTime(item.startFrame, fps) : tickTime(parseTickString(item.startTick));
+  const duration = item.durationTicks === undefined ? rationalTime(item.durationInFrames, fps) : tickTime(parseTickString(item.durationTicks));
   const name = escapeXml(item.name);
   if (item.src) {
     const asset = assets.get(item.src);
@@ -309,6 +320,11 @@ function itemToSpineElement(
     // In-points count from the file's own start timecode (asset time).
     const start = asset?.media.start;
     const tcFormat = timecodeFormatAttr(start);
+    if (item.durationTicks !== undefined && item.kind === 'audio' && hasOperationalTranscript(item)) {
+      const w = itemTickWindow(item, frameRateFromFps(fps));
+      const runs = keptTickSegments(item.transcript, new Set(item.deletedWordIdx), fps, itemEditOpts(item), w.start, w.source, w.source + w.duration);
+      if (runs.length) return runs.map(seg => `<asset-clip ref="${ref}" lane="${lane}" offset="${tickTime(seg.start)}" duration="${tickTime(seg.duration)}" start="${tickTime(seg.source, start)}" name="${name}"${tcFormat}/>`).join('\n        ');
+    }
     const segs = transcriptSegments(item, fps);
     if (segs?.length) {
       // One clip for each reserved segment:offset is already the absolute frame of the timeline (keptSegments passed in startFrame)
@@ -317,7 +333,8 @@ function itemToSpineElement(
         .join('\n        ');
     }
     const retime = retimeOf(item, fps, start);
-    const clipStart = retime?.start ?? mediaTime(start, item.srcInFrame ?? 0, fps);
+    const clipStart = retime?.start ?? (item.srcInTick === undefined ? mediaTime(start, item.srcInFrame ?? 0, fps)
+      : tickTime(parseTickString(item.srcInTick), start));
     const attributes = `ref="${ref}" lane="${lane}" offset="${offset}" duration="${duration}" start="${clipStart}" name="${name}"${tcFormat}`;
     const children = [retime?.xml ?? '', backgroundFillActive ? backgroundFillMetadataXml(item) : '']
       .filter(Boolean)
