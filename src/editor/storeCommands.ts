@@ -1,3 +1,4 @@
+import type { DocumentWriter } from './commandDocument';
 import type { AudioAsset } from '../audio/library';
 import type { CaptionsData } from '../captions/types';
 import type { SerializableFxDef } from '../gl/fx/uniforms';
@@ -38,7 +39,7 @@ export interface AddAudioResult {
   sourceAssetId: string;
 }
 
-export interface EditorCommands {
+export interface EditorCommands extends DocumentWriter {
   addMotionGraphic: (tpl: Tpl, at?: { track?: TrackId; startFrame?: number; ripple?: boolean; overwrite?: boolean }) => void;
   addAudio: (asset: AudioAsset, at?: { track?: TrackId; startFrame?: number; ripple?: boolean; overwrite?: boolean }) => AddAudioResult;
   /** `durationFps`: the rate `asset.durationInFrames` was counted at, when probed before a rate change. */

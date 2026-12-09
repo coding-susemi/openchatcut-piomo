@@ -1,3 +1,4 @@
+import type { DragTarget } from './timelineDragCommit';
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type PointerEvent as ReactPointerEvent,
@@ -83,12 +84,14 @@ export function useTimelineController({
     itemIds: readonly string[],
     captionSelections: readonly CaptionSelectionRef[],
     deltaFrames: number,
+    frozen?: DragTarget,
   ) => {
     setCaptionSelectionMovePreview(null);
     if (!deltaFrames) return;
     const current = liveStateRef.current;
     const next = moveTimelineSelectionByDelta(current, itemIds, captionSelections, deltaFrames);
-    if (next !== current) commands.applyState(next);
+    if (frozen && (frozen.snapshot.revision !== commands.commandRevision() || frozen.timelineId !== ('id' in current && current.id))) return;
+    if (next !== current) commands.replaceTimeline(next, frozen?.snapshot.revision, frozen?.timelineId);
   }, [commands]);
   const { zoom, setZoom, zoomBy, fitToView, pixelsPerFrame: px, trackScale } =
     useTimelineZoomController({

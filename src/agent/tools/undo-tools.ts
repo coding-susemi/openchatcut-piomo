@@ -1,7 +1,7 @@
 export { UNDO_TOOL_SCHEMAS, UNDO_TOOL_NAMES } from './schemas/undo-tools';
 // undo_last_change / redo_last_change: respond to "undo" / "redo" without
 // directly walking the live history stack (that would invalidate draft baselines).
-// Instead apply the target ProjectDoc via applyDoc so propose→approve treats
+// Instead apply the target ProjectDoc via replaceDocument so propose→approve treats
 // the rollback as a normal, still-undoable edit.
 import type { AgentContext } from '../context';
 import type { ProjectDoc } from '../../editor/types';
@@ -14,7 +14,7 @@ function applyHistoryTarget(
   ctx: HistoryCtx,
 ): unknown {
   const before = ctx.getDoc();
-  ctx.commands.applyDoc(target);
+  ctx.commands.replaceDocument(target);
   return {
     ok: true,
     restored: label === 'undo' ? 'previous project state' : 'redone project state',

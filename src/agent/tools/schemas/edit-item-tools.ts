@@ -43,6 +43,7 @@ export const EDIT_ITEM_TOOL_SCHEMAS: AgentToolSchema[] = [
           description:
             'When true, MG/audio adds push later same-track items (insert). Do not combine with validateOnly.',
         },
+        expectedRevision: { type: 'integer', minimum: 0, description: 'Observed project command revision. Stale edits are rejected before publication.' },
         validateOnly: {
           type: 'boolean',
           description: 'If true, use the same sequential private draft to validate the entire request, then discard it without publishing.',

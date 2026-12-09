@@ -1,3 +1,6 @@
+import { createCommandBus, type CommandReceipt } from '../../src/editor/commandBus.ts';
+import { documentWriter } from '../../src/editor/commandDocument.ts';
+import { commandCheckpoint, hydrateCommandDocument, rememberCheckpoint, storedCommandDocument } from '../../src/editor/commandPersistence.ts';
 import { randomUUID } from 'node:crypto';
 import {
   getStoredEntry,
@@ -72,6 +75,7 @@ function normalizedCheckpoint(
 }
 
 export interface OfflineStoredProject {
+  commandRevision?: number;
   projectId: string;
   doc: ProjectDoc;
   revision: string;
@@ -84,6 +88,8 @@ export type OfflineProjectCommitStatus =
   | 'metadata-conflict';
 
 export interface OfflineProjectCommitResult {
+  commandRevision?: number;
+  receipt?: CommandReceipt;
   status: OfflineProjectCommitStatus;
   revision?: string;
   automaticVersionCreated?: boolean;
@@ -91,6 +97,7 @@ export interface OfflineProjectCommitResult {
 }
 
 export interface OfflineProjectCommitInput {
+  expectedCommandRevision?: number;
   projectId: string;
   expectedRevision: string;
   doc: ProjectDoc;
@@ -235,7 +242,11 @@ async function attemptCommit(input: CommitAttemptInput): Promise<OfflineProjectC
     return await withSerializedProjectStore<OfflineProjectCommitResult>(async (store) => {
       const project = await store.readEntry(projectKey);
       const before = project.found ? normalizedProject(project.value) : null;
-      if (!before || revisionOf(before) !== input.expectedRevision) return { status: 'stale' };
+      if (!before) return { status: 'stale' };
+      const checkpoint = commandCheckpoint(before, input.projectId);
+      // CAS on the monotonic command clock; only legacy documents lack it.
+      if (checkpoint ? checkpoint.revision !== input.expectedCommandRevision
+        : revisionOf(before) !== input.expectedRevision || (input.expectedCommandRevision ?? 0) !== 0) return { status: 'stale' };
       const currentMetadata = {
         projects: await store.readEntry('projects'),
         versions: await store.readEntry(versionsKey),
@@ -248,7 +259,11 @@ async function attemptCommit(input: CommitAttemptInput): Promise<OfflineProjectC
         return { status: 'browser-takeover' };
       }
       const now = Date.now();
-      const nextRevision = revisionOf(input.normalizedDoc);
+      const bus = createCommandBus(checkpoint ?? { projectId: input.projectId, revision: 0, doc: hydrateCommandDocument(before) });
+      const receipt = documentWriter(bus).replaceDocument(hydrateCommandDocument(input.normalizedDoc), input.expectedCommandRevision ?? 0);
+      rememberCheckpoint(bus.checkpoint());
+      const stored = storedCommandDocument(bus.getSnapshot().doc, input.projectId);
+      const nextRevision = revisionOf(stored);
       const versions = automaticVersionEntries(currentMetadata.versions.value, before, now);
       const backupKey = `backup-v3:${input.projectId}`;
       const backup = isRecord(project.value) && project.value.version === 3
@@ -257,7 +272,7 @@ async function attemptCommit(input: CommitAttemptInput): Promise<OfflineProjectC
         ...(backup && !backup.found ? { [backupKey]: JSON.stringify(project.value) } : {}),
         [versionsKey]: versions.entries,
         projects: updatedProjectIndex(currentMetadata.projects.value, input.projectId, now),
-        [projectKey]: input.normalizedDoc,
+        [projectKey]: stored,
         [ownershipKey]: renewedProjectEditOwnership(input.ownership, nextRevision, now),
       };
       const originals = {
@@ -271,7 +286,7 @@ async function attemptCommit(input: CommitAttemptInput): Promise<OfflineProjectC
       const appliedOwnership = { ...input.ownership, baseRevision: nextRevision };
       return {
         status: 'applied',
-        revision: nextRevision,
+        revision: nextRevision, commandRevision: receipt.revision, receipt,
         automaticVersionCreated: versions.created,
         ownership: appliedOwnership,
       };
@@ -286,7 +301,7 @@ export async function loadOfflineStoredProject(projectId: string): Promise<Offli
   if (!VALID_PROJECT_ID.test(projectId)) throw new Error('invalid project id');
   const entry = await getStoredEntry(`project:${projectId}`);
   const doc = entry.found ? normalizedProject(entry.value) : null;
-  return doc ? { projectId, doc, revision: revisionOf(doc) } : null;
+  return doc ? { projectId, doc, revision: revisionOf(doc), commandRevision: commandCheckpoint(doc, projectId)?.revision ?? 0 } : null;
 }
 export type OfflineCheckpointSaveStatus = 'saved' | 'stale' | 'browser-takeover';
 export interface OfflineCheckpointSaveInput {

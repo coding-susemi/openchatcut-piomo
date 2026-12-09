@@ -1,7 +1,7 @@
 // Runnable contract check: `npx tsx src/agent/template-tools.check.ts`.
 // Covers manage_template (get / list_assets / apply / save):
 //   save 当前工程打包成模板 → get(list) 列出、get(detail) 回带其 doc(MG + 设计风格);
-//   list_assets 返回携带资产;apply 经 applyDoc 单步原子提交,结果含模板的
+//   list_assets 返回携带资产;apply 经 replaceDocument 单步原子提交,结果含模板的
 //   MG 片段与设计风格;omitAssetIds 跳过资产及引用它的片段;placement=replace 换掉现有内容;
 //   未知 templateId → 干净报错且不动工程。
 // 模板库经 templateStore 的 IndexedDB helper 持久化,故安装内存 IndexedDB shim
@@ -91,10 +91,14 @@ assert.deepStrictEqual(draftB.takeActions(), []); // clear the ledger
 const applyRes = await call({ action: 'apply', templateId }, ctxB) as { ok: boolean; applied: boolean; placement: string };
 assert.ok(applyRes.ok && applyRes.applied);
 assert.strictEqual(applyRes.placement, 'append');
-// Exactly one atomic, undoable change (a single tl.setDoc).
+// Exactly one atomic, undoable change (a single replaceDocument).
 const acts = draftB.takeActions();
 assert.strictEqual(acts.length, 1, 'apply is one atomic action');
-assert.strictEqual(acts[0].type, 'tl.setDoc');
+assert.equal(acts[0].type, 'command.apply');
+if (acts[0].type !== 'command.apply') throw new Error('missing command');
+assert.equal(acts[0].command.commands[0].type, 'replaceDocument');
+assert.equal(acts[0].receipt.status, 'applied');
+assert.equal(acts[0].receipt.payloadDigest, acts[0].command.payloadDigest);
 // the applied state carries the template's MG + video clips AND its design style + assets
 const itemsB = draftB.getState().items;
 assert.ok(itemsB.some((it) => it.kind === 'motion-graphic' && it.name === 'Title'), 'MG clip applied');

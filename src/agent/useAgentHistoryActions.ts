@@ -88,7 +88,7 @@ function rollbackSession(state: AgentHookState, id: string, force: boolean): boo
   if (!session) return false;
   const previous = rollbackAgentChange(session, state.ctxRef.current.getDoc(), force);
   if (!previous) return false;
-  state.ctxRef.current.commands.applyDoc(previous);
+  state.ctxRef.current.commands.replaceDocument(previous);
   return true;
 }
 

@@ -54,12 +54,13 @@ function applyLiveResultIfCurrent(
   input: CommitExternalProposalInput,
   expectedRevision: string,
   result: ProjectDoc,
+  expectedCommandRevision: number | undefined,
 ): LiveApplyInterruption | null {
   const latestDoc = input.context.getDoc();
   if (input.signal?.aborted) return { status: 'cancelled', latestDoc };
   if (revisionOf(latestDoc) !== expectedRevision) return { status: 'stale', latestDoc };
   try {
-    input.context.commands.applyDoc(result);
+    input.context.commands.replaceDocument(result, expectedCommandRevision);
     return null;
   } catch {
     return { status: 'failed', latestDoc };
@@ -89,7 +90,7 @@ function rollbackLiveResult(
 ): ProjectDoc {
   const latestDoc = input.context.getDoc();
   if (revisionOf(latestDoc) !== revisionOf(result)) return latestDoc;
-  input.context.commands.applyDoc(previous);
+  input.context.commands.replaceDocument(previous);
   return previous;
 }
 
@@ -126,6 +127,7 @@ export async function commitExternalProposal(
   input: CommitExternalProposalInput,
 ): Promise<ExternalProposalCommitResult> {
   const currentDoc = input.context.getDoc();
+  const expectedCommandRevision = input.context.commands.commandRevision?.();
   if (!input.force && isProposalStale(input.proposal, currentDoc)) {
     if (input.exposeProposal) {
       input.publishStale();
@@ -178,7 +180,7 @@ export async function commitExternalProposal(
         : `Edit session ${input.session.id} became stale while applying; the proposal remains pending.`,
     );
   }
-  const interruption = applyLiveResultIfCurrent(input, expectedRevision, result);
+  const interruption = applyLiveResultIfCurrent(input, expectedRevision, result, expectedCommandRevision);
   if (interruption) {
     await restoreInterruptedApplyBeforePublication(input, interruption);
     if (interruption.status === 'stale' && input.exposeProposal) {

@@ -1,3 +1,4 @@
+import type { DocumentWriter } from './commandDocument';
 import { copyTranscriptIdentity } from '../transcript/identity';
 import type { AtomicAction, ProjectDispatch } from './reduce';
 import { maxOrder, projectReduce } from './reduce';
@@ -36,7 +37,7 @@ const uid = (p: string) => `${p}_${crypto.randomUUID()}`;
 // The editor command set over a project dispatch fn — reused by the live store
 // (real dispatch → history) and by the proposal draft engine (draft dispatch
 // that records + applies to a scratch ProjectDoc without touching the real one).
-export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDoc): EditorCommands {
+export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDoc, writer?: DocumentWriter): EditorCommands {
   // Track creations produced while BUILDING an action (pickTrack runs inside
   // the item literal, before dispatch) are staged here and folded into the same
   // batch as that action, so "add audio to a project with no audio track" is
@@ -101,7 +102,11 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
   const mediaClipCommands: MediaClipCommandsContext = {
     getDoc, uid, pickTrack, placeItem, dispatchWithTracks,
   };
+  const requireWriter = () => { if (!writer) throw new Error('No CommandV1 owner'); return writer; };
   return {
+      replaceDocument: (...args) => requireWriter().replaceDocument(...args),
+      replaceTimeline: (...args) => requireWriter().replaceTimeline(...args),
+      commandRevision: () => requireWriter().commandRevision(),
       createTimeline: (opts) => {
         const d = getDoc();
         const base = activeTimeline(d);
@@ -130,7 +135,7 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
       retargetTimeline: (id, width, height, fit) => dispatch({ type: 'tl.retarget', id, width, height, fit }),
       setProjectFps: (fps) => dispatch({ type: 'tl.setFps', fps }),
       setTimelineHidden: (id, hidden) => dispatch({ type: 'tl.setHidden', id, hidden }),
-      applyDoc: (doc) => dispatch({ type: 'tl.setDoc', doc }),
+      applyDoc: doc => requireWriter().replaceDocument(doc),
       batch: (actions, label) => {
         if (actions.length) dispatch({ type: 'batch', actions, label });
       },
@@ -344,7 +349,7 @@ export function buildCommands(dispatch: ProjectDispatch, getDoc: () => ProjectDo
       selectItem: (id, opts) => dispatch({ type: 'select', id, mode: opts?.mode }),
       selectItems: (ids) => dispatch({ type: 'selectMany', ids }),
       selectAll: () => dispatch({ type: 'selectAll' }),
-      applyState: (state) => dispatch({ type: 'setFullState', state }),
+      applyState: state => requireWriter().replaceTimeline(state),
       undo: () => dispatch({ type: 'undo' }),
       redo: () => dispatch({ type: 'redo' }),
       beginHistoryGesture: () => dispatch({ type: 'history.beginGesture' }),

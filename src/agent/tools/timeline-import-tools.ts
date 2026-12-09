@@ -88,7 +88,7 @@ export async function execTimelineImportTool(
   const importedName = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : parsed.timeline.name;
   const previousTimelineId = draft.getDoc().activeTimelineId;
   const built = buildImportedTimeline(draft, parsed.timeline, importedName, report);
-  ctx.commands.applyDoc(args.activate === false
+  ctx.commands.replaceDocument(args.activate === false
     ? { ...built.doc, activeTimelineId: previousTimelineId }
     : built.doc);
   return {

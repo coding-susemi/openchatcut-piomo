@@ -58,7 +58,7 @@ export class ExternalEditSessionOutcomeError extends Error {
   }
 }
 
-function canonicalProjectJson(doc: ProjectDoc): string {
+export function canonicalProjectJson(doc: ProjectDoc): string {
   return JSON.stringify(doc, (_key, value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     const record = value as Record<string, unknown>;
@@ -67,7 +67,8 @@ function canonicalProjectJson(doc: ProjectDoc): string {
 }
 
 export function revisionOf(doc: ProjectDoc): string {
-  const input = canonicalProjectJson(doc);
+  const { commandHistory: _history, ...content } = doc as ProjectDoc & { commandHistory?: unknown };
+  const input = canonicalProjectJson(content);
   let hash = 0x811c9dc5;
   for (let index = 0; index < input.length; index += 1) {
     hash ^= input.charCodeAt(index);

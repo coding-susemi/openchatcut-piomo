@@ -1,3 +1,4 @@
+import { commandCheckpoint, hydrateCommandDocument } from '../../src/editor/commandPersistence.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -137,7 +138,14 @@ try {
   assert(committed.ownership);
   ownership = committed.ownership;
   const saved = await getStoredEntry(`project:${projectId}`);
-  assert.deepEqual(saved.value, projectDoc(1080, 1920));
+  assert.deepEqual(hydrateCommandDocument(saved.value as ProjectDoc), projectDoc(1080, 1920));
+  assert.equal(commandCheckpoint(saved.value as ProjectDoc, projectId)?.revision, 1);
+  assert.equal(committed.receipt?.status, 'applied');
+  const staleNumeric = await commitOfflineStoredProject({ projectId, expectedRevision: committed.revision!,
+    expectedCommandRevision: 0, doc: projectDoc(720, 720), ownership, canCommit: () => true });
+  assert.equal(staleNumeric.status, 'stale', 'matching hash does not override wrong command revision');
+  assert.deepEqual((await getStoredEntry(`project:${projectId}`)).value, saved.value);
+  console.log('offline store CAS: revision 1, expected 0, matching content hash -> stale, stored receipt unchanged');
   const persisted = saved.value as ProjectDoc;
   const cut = persisted.timelines[0]!.items[0]!;
   assert.deepEqual([persisted.timebase, cut.startTick, cut.durationTicks, cut.srcInTick],
@@ -293,13 +301,13 @@ try {
     'the live renderer can renew its persisted ownership');
   const fencedCommit = await commitOfflineStoredProject({
     projectId,
-    expectedRevision: serializedCommit.revision!,
+    expectedRevision: serializedCommit.revision!, expectedCommandRevision: serializedCommit.commandRevision!,
     doc: projectDoc(720, 720),
     ownership: serializedCommit.ownership,
     canCommit: () => true,
   });
   assert.equal(fencedCommit.status, 'browser-takeover');
-  assert.deepEqual((await getStoredEntry(`project:${projectId}`)).value, projectDoc(1000, 1000),
+  assert.deepEqual(hydrateCommandDocument((await getStoredEntry(`project:${projectId}`)).value as ProjectDoc), projectDoc(1000, 1000),
     'browser ownership claimed first fences the stale offline writer');
 } finally {
   // The store and its search index each keep the SQLite fixture files open;

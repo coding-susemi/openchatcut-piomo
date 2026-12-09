@@ -1,3 +1,4 @@
+import { hydrateCommandDocument, storedCommandDocument } from '../editor/commandPersistence';
 export { loadProjectThumb, saveProjectThumb } from './projectThumbStore';
 export { flushChatWrites } from './chat-persist';
 export {
@@ -158,7 +159,8 @@ export async function loadRawProject(id: string): Promise<unknown> {
 export async function loadProject(id: string, options?: ProjectMigrationOptions): Promise<ProjectDoc | null> {
   try {
     const raw = await idbGet<unknown>(projectKey(id));
-    return migrateProjectDoc(raw, options);
+    const doc = migrateProjectDoc(raw, options);
+    return doc && hydrateCommandDocument(doc);
   } catch {
     return null;
   }
@@ -186,12 +188,12 @@ export async function loadProjectForEditing(
   }
   if (raw === undefined || raw === null) return { status: 'missing' };
   const doc = migrateProjectDoc(raw, options);
-  return doc ? { status: 'ok', doc } : { status: 'unreadable' };
+  return doc ? { status: 'ok', doc: hydrateCommandDocument(doc) } : { status: 'unreadable' };
 }
 
 /** Capture and enqueue a project's document; writes for the same project never overlap. */
 export function saveProject(id: string, doc: ProjectDoc): Promise<ProjectSaveResult> {
-  return projectSaveCoordinator.enqueue(id, doc);
+  return projectSaveCoordinator.enqueue(id, storedCommandDocument(doc, id));
 }
 
 export function flushProjectSaves(projectId: string | 'all' = 'all'): Promise<ProjectFlushResult> {

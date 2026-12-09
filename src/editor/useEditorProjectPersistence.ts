@@ -17,12 +17,15 @@ import { registerStorageSaveBarrier } from '../persist/storageRelocation';
 import { flushChatWritesChecked } from '../persist/chat-persist';
 import type { EditorCommands } from './store';
 import type { ProjectDoc, TimelineState } from './types';
+import type { SnapshotReader } from './sessionStore';
 
 type MutableRef<T> = { current: T };
 
 interface EditorProjectPersistenceOptions {
   projectId: string;
   doc: ProjectDoc;
+  content: SnapshotReader<ProjectDoc>;
+  activeTimelineId: string;
   commands: Pick<EditorCommands, 'addAsset'>;
   stateRef: MutableRef<TimelineState>;
   docRef: MutableRef<ProjectDoc>;
@@ -79,19 +82,29 @@ function usePendingSaveQueue(): {
   return { unsavedRef, enqueuePendingSave };
 }
 
-function useEditorAutosave(projectId: string, doc: ProjectDoc): () => Promise<boolean> {
+/** Establish the hydration baseline before listening; session notifications never enter this queue. */
+export function subscribeEditorAutosave(
+  projectId: string, content: SnapshotReader<ProjectDoc>, pending: MutableRef<PendingSave | null>, enqueue: () => unknown,
+) {
+  let previous = { projectId, doc: content.getSnapshot() };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = content.subscribe(() => {
+    const next = { projectId, doc: content.getSnapshot() };
+    const dirty = pendingAutosaveAfterObservation(previous, next);
+    previous = next;
+    if (!dirty) return;
+    pending.current = dirty;
+    clearTimeout(timer);
+    timer = setTimeout(enqueue, 500);
+  });
+  return () => { stop(); clearTimeout(timer); };
+}
+
+function useEditorAutosave(projectId: string, content: SnapshotReader<ProjectDoc>): () => Promise<boolean> {
   const t = useT();
   const { unsavedRef, enqueuePendingSave } = usePendingSaveQueue();
-  const previousDocumentRef = useRef<PendingSave | null>(null);
-  useLayoutEffect(() => {
-    const next = { projectId, doc };
-    const pending = pendingAutosaveAfterObservation(previousDocumentRef.current, next);
-    previousDocumentRef.current = next;
-    unsavedRef.current = pending;
-    if (pending === null) return undefined;
-    const timer = setTimeout(() => { enqueuePendingSave(); }, 500);
-    return () => clearTimeout(timer);
-  }, [doc, enqueuePendingSave, projectId, unsavedRef]);
+  useLayoutEffect(() => subscribeEditorAutosave(projectId, content, unsavedRef, enqueuePendingSave),
+    [content, enqueuePendingSave, projectId, unsavedRef]);
   const flushBeforeLeave = useCallback(async (): Promise<boolean> => {
     enqueuePendingSave();
     const result = await flushProjectSaves(projectId);
@@ -186,6 +199,8 @@ function useActiveTimelineSeek(activeTimelineId: string, playerRef: MutableRef<P
 export function useEditorProjectPersistence({
   projectId,
   doc,
+  content,
+  activeTimelineId,
   commands,
   stateRef,
   docRef,
@@ -194,7 +209,7 @@ export function useEditorProjectPersistence({
   ensureGenerationSavedRef,
   onHome,
 }: EditorProjectPersistenceOptions): { handleHome: () => Promise<void>; resumeGeneration: () => Promise<void> } {
-  const flushBeforeLeave = useEditorAutosave(projectId, doc);
+  const flushBeforeLeave = useEditorAutosave(projectId, content);
   useEffect(() => registerStorageSaveBarrier(async () => {
     if (!await flushBeforeLeave()) return false;
     await flushChatWritesChecked(projectId);
@@ -210,7 +225,7 @@ export function useEditorProjectPersistence({
     ensureGenerationSavedRef.current = ensureGenerationSaved;
   }, [flushBeforeLeaveRef, flushBeforeLeave, ensureGenerationSavedRef, ensureGenerationSaved]);
   const resumeGeneration = useGenerationJobResume(projectId, doc, commands, stateRef, docRef, ensureGenerationSaved);
-  useActiveTimelineSeek(doc.activeTimelineId, playerRef);
+  useActiveTimelineSeek(activeTimelineId, playerRef);
 
   const handleHome = useCallback(async (): Promise<void> => {
     if (await flushBeforeLeave()) onHome();

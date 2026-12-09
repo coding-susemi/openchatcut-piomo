@@ -9,9 +9,14 @@ import { timelineTrackIds, type Timeline } from './timelineTypes.js';
 import type { TimelineItem } from './clipTypes.js';
 import type { TrackKind } from './trackTypes.js';
 import type { Action } from './reducerActions.js';
+import { copyTranscriptIdentity } from '../transcript/identity.js';
+import { sourceRevisionOf } from './mediaSourceRevision.js';
+import { trackKind } from './timelineTypes.js';
+import { framePositionToTick } from './ticks.js';
 
 type ItemTarget = { trackId: string; itemId: string };
 type Fields = {
+  add: ItemTarget & { assetId: string; startTick: TickString; durationTicks: TickString; srcInTick: TickString };
   'tl.rename': { name: string };
   'track.create': { trackId: string; kind: TrackKind };
   'track.rename': { trackId: string; name: string };
@@ -83,6 +88,34 @@ function checkRipple(ripple: boolean | undefined) {
 }
 
 export const commandRegistry: Registry = Object.freeze({
+  add: onTimeline<'add'>((t, c, doc) => {
+    requireTrack(t, c.trackId);
+    requireId(c.itemId, 'itemId');
+    requireId(c.assetId, 'assetId');
+    if (t.items.some(i => i.id === c.itemId)) throw new Error(`Duplicate itemId: ${c.itemId}`);
+    if (t.tracks?.[c.trackId]?.locked) throw new Error(`Locked track: ${c.trackId}`);
+    const assets = doc.assets.filter(a => a.id === c.assetId);
+    const asset = assets[0];
+    if (assets.length !== 1 || !asset) throw new Error(`Unknown or ambiguous assetId: ${c.assetId}`);
+    const kind = asset.kind;
+    if (kind !== 'audio' && kind !== 'video' && kind !== 'image' && kind !== 'gif' && kind !== 'svg') {
+      throw new Error(`Not a file-backed timeline asset: ${kind}`);
+    }
+    if (trackKind(t, c.trackId) !== (kind === 'audio' ? 'audio' : 'video')) throw new Error('Wrong track kind');
+    const rate = frameRateFromFps(t.fps);
+    const source = parseTickString(c.srcInTick), duration = parseTickString(c.durationTicks);
+    if ((kind === 'audio' || kind === 'video') && asset.durationInFrames > 0 &&
+      source + duration > framePositionToTick(asset.durationInFrames, rate)) throw new Error('Source window exceeds asset');
+    const clip: TimelineItem = { id: c.itemId, track: c.trackId, kind, name: asset.name, src: asset.src,
+      sourceAssetId: asset.id, sourceRevision: sourceRevisionOf(asset), sourceContentHash: asset.sourceContentHash,
+      sourceSampleRateHz: asset.sourceSampleRateHz, sourceFilename: asset.sourceFilename,
+      originalFilePath: asset.originalFilePath, volume: kind === 'audio' || kind === 'video' ? 1 : undefined,
+      width: asset.width, height: asset.height, ...copyTranscriptIdentity(asset),
+      ...timingPatch(parseTickString(c.startTick), duration, source, rate) };
+    const next = { ...t, items: [...t.items, clip] };
+    if (introducesTrackOverlap(t, next)) throw new Error('Placement overlaps another item');
+    return next;
+  }),
   'tl.rename': onTimeline<'tl.rename'>((t, c) => {
     requireId(c.name, 'name');
     return t.name === c.name ? t : { ...t, name: c.name };

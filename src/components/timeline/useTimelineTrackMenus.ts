@@ -1,3 +1,4 @@
+import { commitCaptionGesture, type DragTarget } from './timelineDragCommit';
 import { useEffect, useState } from 'react';
 import type { EditorCommands } from '../../editor/store';
 import { captionsOnTrack, trackKind, type TimelineState, type TrackId } from '../../editor/types';
@@ -26,14 +27,14 @@ interface UseTimelineTrackMenusOptions {
   t: typeof translate;
 }
 
-export function useTimelineTrackMenus({ state, commands, t }: UseTimelineTrackMenusOptions) {
+export function useTimelineTrackMenus({ state, commands }: UseTimelineTrackMenusOptions) {
   const [captionMenu, setCaptionMenu] = useState<{ id: TrackId; left: number; top: number; translate?: boolean } | null>(null);
   const [trackMenu, setTrackMenu] = useState<TrackMenuLocation | null>(null);
   const [transitionMenu, setTransitionMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [trackMenuReturn, setTrackMenuReturn] = useState<TrackMenuLocation | null>(null);
   const [captionError, setCaptionError] = useState<string | null>(null);
 
-  const moveCaptionCue = (sourceTrackId: TrackId, move: CaptionCueMove) => {
+  const moveCaptionCue = (sourceTrackId: TrackId, move: CaptionCueMove, frozen?: DragTarget) => {
     const source = captionsOnTrack(state, sourceTrackId);
     if (!source) return;
     const targetTrackId = trackKind(state, move.targetTrackId) === 'caption'
@@ -52,7 +53,7 @@ export function useTimelineTrackMenus({ state, commands, t }: UseTimelineTrackMe
         placed.start,
         placed.end,
       );
-      if (patch) commands.updateCaptions(patch, sourceTrackId);
+      if (patch) commitCaptionGesture(state, commands, [{ type: 'updateCaptions', patch, track: sourceTrackId }], frozen);
       return;
     }
     const target = captionsOnTrack(state, targetTrackId) ?? newManualCaptions();
@@ -61,10 +62,10 @@ export function useTimelineTrackMenus({ state, commands, t }: UseTimelineTrackMe
     if (!placed) return;
     const targetPatch = appendManualCueToFirstLane(target, state.items, move.text, placed.start, placed.end);
     if (!targetPatch) return;
-    commands.batch([
+    commitCaptionGesture(state, commands, [
       { type: 'updateCaptions', patch: removeManualCue(source, move.laneId, move.index), track: sourceTrackId },
       { type: 'setCaptions', captions: { ...target, ...targetPatch }, track: targetTrackId },
-    ], t('移动字幕'));
+    ], frozen);
   };
 
   useEffect(() => {

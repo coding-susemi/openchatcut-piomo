@@ -25,7 +25,7 @@ export const VERSION_TOOL_SCHEMAS: AgentToolSchema[] = [{
       confirm: {
         type: 'boolean',
         description:
-          'restore: first call without confirm returns needsConfirm summary; resend with confirm:true to applyDoc the snapshot.',
+          'restore: first call without confirm returns needsConfirm summary; resend with confirm:true to replaceDocument the snapshot.',
       },
     },
     required: ['action'],

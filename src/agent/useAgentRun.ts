@@ -134,6 +134,7 @@ async function landOperations(
   const actions = operations.flatMap((operation) => operation.actions);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const currentDoc = turn.state.ctxRef.current.getDoc();
+    const expectedRevision = turn.state.ctxRef.current.commands.commandRevision?.();
     const afterDoc = replayActions(currentDoc, actions);
     // Everything is already there (a resumed run replaying its own landings).
     if (afterDoc === currentDoc) return currentDoc;
@@ -143,7 +144,8 @@ async function landOperations(
       return null;
     }
     const liveDoc = turn.state.ctxRef.current.getDoc();
-    if (turn.abortController.signal.aborted || liveDoc !== currentDoc) {
+    if (turn.abortController.signal.aborted || liveDoc !== currentDoc
+      || turn.state.ctxRef.current.commands.commandRevision?.() !== expectedRevision) {
       const restored = await persist(turn.projectId, liveDoc).catch(() => null);
       if (turn.abortController.signal.aborted) {
         if (!restored?.saved) showRunError(turn, 'Agent 已停止，但无法恢复工程存储。请重新打开工程并检查内容。');
@@ -151,7 +153,7 @@ async function landOperations(
       }
       continue;
     }
-    turn.state.ctxRef.current.commands.applyDoc(afterDoc);
+    turn.state.ctxRef.current.commands.replaceDocument(afterDoc, expectedRevision);
     recordRunSession(turn, operations, currentDoc, afterDoc);
     return afterDoc;
   }

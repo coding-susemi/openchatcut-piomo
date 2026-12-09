@@ -1,6 +1,19 @@
 import type { TimelineItem } from '../../editor/types';
-import { frameRateFromFps, secondsToTicks } from '../../editor/ticks';
+import { framePositionToTick, frameRateFromFps, secondsToTicks, toTickString } from '../../editor/ticks';
+import type { ContentCommand } from '../../editor/commandRegistry';
 import { itemTickWindow, scaleTicks, timingPatch } from '../../editor/reducerTickTiming';
+
+export function trimCommand(timelineId: string, item: TimelineItem, fps: number, timing: Partial<TimelineItem>): ContentCommand<'retime'> {
+  const rate = frameRateFromFps(fps), w = itemTickWindow(item, rate);
+  const at = (ticks: string | undefined, frame: number | undefined, base: number, exact: bigint) =>
+    ticks ?? (frame === undefined ? undefined : toTickString(exact + framePositionToTick(frame - base, rate)));
+  const startTick = at(timing.startTick, timing.startFrame, item.startFrame, w.start);
+  const durationTicks = at(timing.durationTicks, timing.durationInFrames, item.durationInFrames, w.duration);
+  const srcInTick = at(timing.srcInTick, timing.srcInFrame, item.srcInFrame ?? 0, w.source);
+  return { type: 'retime', timelineId, itemId: item.id, trackId: item.track,
+    ...(startTick === undefined ? {} : { startTick }), ...(durationTicks === undefined ? {} : { durationTicks }),
+    ...(srcInTick === undefined ? {} : { srcInTick }) };
+}
 
 /** Alt + trim handle: one source-rate sample per horizontal CSS pixel. */
 export function fineTrim(item: TimelineItem, fps: number, left: boolean, pixels: number, sourceHz = item.sourceSampleRateHz ?? 48000) {

@@ -149,6 +149,12 @@ export class ExternalBridgeRuntime {
     }
     await validateBridgeBinding(this.validationContext(), binding);
     throwIfExternalCallCancelled(signal);
+    if (name === 'edit_item' && invocationArgs.expectedRevision !== undefined) {
+      if (invocationArgs.expectedRevision !== this.getContext().commands.commandRevision()) {
+        throw new ExternalEditSessionOutcomeError('stale', 'expectedRevision mismatch');
+      }
+      delete invocationArgs.expectedRevision; // private draft revisions are separate from the bound project
+    }
     const requiredSession = session ?? this.requireSession(sessionId);
     if (name === 'review_edit_session') {
       return this.review(requiredSession, invocationArgs.summary, signal);

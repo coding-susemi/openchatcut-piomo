@@ -4,6 +4,10 @@ import { applyGeneric } from './edit-item-generic';
 import { transitionAssetId } from './library-catalog';
 import { describeClip, findItem, type OpResult } from './edit-item-shared';
 import { replaceTimelineItemAsset } from './edit-item-pool-replacement';
+import { applyContent, targetTimeline, type ContentCommand } from '../../editor/commandRegistry';
+import { itemTickWindow } from '../../editor/reducerTickTiming';
+import { frameRateFromFps, framePositionToTick, toTickString } from '../../editor/ticks';
+import type { ProjectDoc } from '../../editor/types';
 
 export function commitPlan(ctx: AgentContext, plan: OpResult, ripple = false): OpResult {
   if (!plan.ok || plan.error) return plan;
@@ -35,7 +39,7 @@ function commitPoolAssetReplacement(ctx: AgentContext, plan: OpResult): OpResult
     durationInFrames: Number(plan.durationInFrames),
     srcInFrame: typeof plan.srcInFrame === 'number' ? plan.srcInFrame : undefined,
   });
-  ctx.commands.applyDoc(next);
+  ctx.commands.replaceDocument(next);
   return {
     ok: true,
     plan: 'replacePoolAsset',
@@ -159,13 +163,37 @@ function commitMotionGraphicPlan(ctx: AgentContext, plan: OpResult, ripple: bool
   };
 }
 
+/** Convert the validated agent window to the same targeted operation the bus stages.
+ * Append is resolved here, not during replay against whichever tab happens to be open. */
+export function mediaWindowCommand(doc: ProjectDoc, timelineId: string, plan: OpResult, itemId: string): ContentCommand<'add'> {
+  const timeline = targetTimeline(doc, timelineId);
+  if (typeof plan.srcInTick !== 'string' || typeof plan.durationTicks !== 'string' || typeof plan.track !== 'string'
+    || typeof plan.assetId !== 'string') throw new Error('Missing exact source window or placement target');
+  const rate = frameRateFromFps(timeline.fps);
+  const start = typeof plan.startFrame === 'number' ? framePositionToTick(plan.startFrame, rate)
+    : timeline.items.filter(item => item.track === plan.track).reduce((end, item) => {
+      const window = itemTickWindow(item, rate);
+      return window.end > end ? window.end : end;
+    }, 0n);
+  return { type: 'add', timelineId, trackId: plan.track, assetId: plan.assetId, itemId, startTick: toTickString(start),
+    durationTicks: plan.durationTicks, srcInTick: plan.srcInTick };
+}
+
 function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
   const asset = (ctx.getDoc().assets ?? []).find((item) => item.id === plan.assetId);
   if (!asset) return { error: `pool asset vanished: ${String(plan.assetId)}` };
   const placed = typeof plan.durationInFrames === 'number'
     ? { ...asset, durationInFrames: Number(plan.durationInFrames) }
     : asset;
-  const itemId = ctx.commands.addMediaItem(placed, {
+  let itemId: string;
+  if (plan.srcInTick !== undefined) {
+    const doc = ctx.getDoc();
+    const command = mediaWindowCommand(doc, String(plan.timelineId), plan, `item_${crypto.randomUUID()}`);
+    const staged = applyContent(doc, command);
+    const item = targetTimeline(staged, command.timelineId).items.find(candidate => candidate.id === command.itemId)!;
+    ctx.commands.batch([{ type: 'add', item, startFrame: item.startFrame }], 'Place media source window');
+    itemId = item.id;
+  } else itemId = ctx.commands.addMediaItem(placed, {
     track: plan.track as string,
     startFrame: plan.startFrame as number | undefined,
     srcInFrame: plan.srcInFrame as number | undefined,
@@ -182,6 +210,7 @@ function commitMediaPlan(ctx: AgentContext, plan: OpResult): OpResult {
       startFrame: plan.startFrame ?? 'appended',
       durationInFrames: placed.durationInFrames,
       srcInFrame: plan.srcInFrame,
+      ...(plan.srcInTick === undefined ? {} : { srcInTick: plan.srcInTick, durationTicks: plan.durationTicks }),
     },
   };
 }

@@ -131,7 +131,7 @@ try {
   const actions = draft.takeActions();
   assert.equal(actions.filter((action) => action.type === 'addAsset').length, 1,
     'track_export must capture the derived asset in the Agent draft ledger');
-  draft.commands.applyDoc(project);
+  draft.commands.replaceDocument(project);
   draft.takeActions();
   assert.equal(draft.getDoc().assets.length, 1, 'simulate a proposal commit that replaced the live document');
   storage.delete('cc.serverRun.project-clips');
