@@ -2,6 +2,8 @@ import { GLSL_TRANSITION_TYPES } from '../editor/types';
 import type { TransitionItem } from '../editor/types';
 
 export type SelectedPreviewKind = 'effect' | 'transition';
+/** Stable cached-preview intent. Transient selection/readiness is not a cache input. */
+export type PreviewAdapterMode = 'player' | 'render';
 export type SelectedPreviewAdapter = 'gl-effect' | 'gl-transition' | 'css-transition' | 'source-fallback';
 export type SelectedPreviewPhase = 'waiting' | 'ready' | 'fallback' | 'inactive';
 export type SelectedPreviewFallbackReason =
@@ -41,7 +43,7 @@ export interface TransitionPreviewAdapterPlan {
 }
 
 export function selectTransitionPreviewAdapter(input: {
-  mode: 'player' | 'render';
+  mode: PreviewAdapterMode;
   selected: boolean;
   type: TransitionItem['type'];
   texturable: boolean;
