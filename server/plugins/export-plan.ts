@@ -96,7 +96,7 @@ export function exportFilename(name: string | undefined, ext: string): string {
 
 export function exportDuration(state: ExportTimeline): number {
   return Math.max(
-    state.fps,
+    Math.ceil(state.fps),
     state.items.reduce((end, item) => Math.max(end, item.startFrame + item.durationInFrames), 0),
   );
 }
@@ -171,7 +171,7 @@ export function planExport(body: ExportRequest | null): ExportPlan {
   validateVideoParams(body, format);
   const totalFrames = nestedDuration === undefined
     ? exportDuration(state)
-    : Math.max(fps, nestedDuration);
+    : Math.max(Math.ceil(fps), nestedDuration);
   const startFrame = body?.startFrame ?? (body?.startSeconds === undefined ? undefined : Math.floor(body.startSeconds * fps));
   const endFrame = body?.endFrameExclusive ?? (body?.endSeconds === undefined ? undefined : Math.ceil(body.endSeconds * fps));
   const frameRange = normalizeFrameRange(totalFrames, startFrame, endFrame);

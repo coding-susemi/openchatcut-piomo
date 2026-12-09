@@ -71,6 +71,33 @@ function nearestDiv(n: bigint, d: bigint): bigint {
   return floorDiv(2n * n + d, 2n * d);
 }
 
+/** Interpret a legacy Number by its shortest round-trip decimal, including exponent notation. */
+export function legacyNumberRatio(value: number): Rational {
+  if (!Number.isFinite(value)) throw new TickError('malformed', 'Expected a finite number');
+  const [mantissa, exponent = '0'] = value.toString().split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const scale = Number(exponent) - fraction.length;
+  const num = BigInt(whole + fraction);
+  return scale >= 0 ? { num: num * 10n ** BigInt(scale), den: 1n } : { num, den: 10n ** BigInt(-scale) };
+}
+
+/** Recover exact broadcast rates at the legacy numeric FPS boundary. */
+export function frameRateFromFps(fps: number): FrameRate {
+  for (const num of [24_000n, 30_000n, 48_000n, 60_000n, 120_000n]) {
+    if (fps === Number(num) / 1001) return { num, den: 1001n };
+  }
+  const rate = legacyNumberRatio(fps);
+  validateRate(rate);
+  return rate;
+}
+
+/** Legacy fractional frame position -> nearest tick, once, before downstream rounding. */
+export function framePositionToTick(frame: number, rate: FrameRate): bigint {
+  validateRate(rate);
+  const position = legacyNumberRatio(frame);
+  return i64(nearestDiv(position.num * TICKS_PER_SECOND * rate.den, position.den * rate.num));
+}
+
 /** Whole/ratio bigint seconds, or signed decimal seconds. Round once, at the tick boundary. */
 export function secondsToTicks(seconds: bigint | string, denominator = 1n): bigint {
   if (typeof seconds === 'bigint') {
@@ -113,6 +140,36 @@ export function frameToTick(frame: bigint, rate: FrameRate): bigint {
 export function tickToFrame(tick: bigint, rate: FrameRate): bigint {
   validateRate(rate);
   return i64(floorDiv(i64(tick) * rate.num, TICKS_PER_SECOND * rate.den));
+}
+
+function scaledSamplePosition(tick: bigint, sampleRateHz: number): bigint {
+  if (!Number.isSafeInteger(sampleRateHz) || sampleRateHz <= 0) {
+    throw new TickError('unsupported-rate', 'Expected a positive integer sample rate');
+  }
+  return i64(tick) * BigInt(sampleRateHz);
+}
+
+/** Index of the sample boundary at or immediately before this tick. */
+export function sampleBoundary(tick: bigint, sampleRateHz: number): bigint {
+  return floorSampleExclusive(tick, sampleRateHz);
+}
+
+export function ceilSample(tick: bigint, sampleRateHz: number): bigint {
+  return i64(ceilDiv(scaledSamplePosition(tick, sampleRateHz), TICKS_PER_SECOND));
+}
+
+/** Exclusive end index: only samples ending at or before the tick are included. */
+export function floorSampleExclusive(tick: bigint, sampleRateHz: number): bigint {
+  return i64(floorDiv(scaledSamplePosition(tick, sampleRateHz), TICKS_PER_SECOND));
+}
+
+/** Full samples in [start,end): [ceilSample(start), floorSampleExclusive(end)).
+ * A sub-sample selection with no full sample collapses to an empty range at start. */
+export function containedSampleRange(range: TickRange, sampleRateHz: number): TickRange {
+  validateRange(range);
+  const start = ceilSample(range.start, sampleRateHz);
+  const end = floorSampleExclusive(range.end, sampleRateHz);
+  return { start, end: end < start ? start : end };
 }
 
 export function nearestFrame(tick: bigint, rate: FrameRate): bigint {

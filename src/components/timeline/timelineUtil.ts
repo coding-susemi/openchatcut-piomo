@@ -4,6 +4,9 @@
 import { theme } from '../../theme';
 import type { TimelineItem, TimelineState, TrackId, TransitionItem } from '../../editor/types';
 import {
+  floorDiv, framePositionToTick, frameRateFromFps, secondsToTicks, TICKS_PER_SECOND, type FrameRate,
+} from '../../editor/ticks';
+import {
   TIMELINE_DEFAULT_TRACK_HEIGHT,
   TIMELINE_RULER_HEIGHT,
 } from '../../../shared/timeline-geometry';
@@ -194,9 +197,46 @@ export function rulerTickWindow(
   return { firstMajor, majorCount, majorStride, minorStride };
 }
 
-/** Whole centiseconds at a frame. Multiply before dividing: 138 / 30 * 100 is 459.99999999999994, 13800 / 30 is 460. */
+/** Place a ruler mark on the absolute tick grid, without snapping each step to a frame. */
+export function rulerMarkFrame(ordinal: number, stepTicks: bigint, rate: FrameRate): number {
+  return rulerFrameAtTick(BigInt(ordinal) * stepTicks, rate);
+}
+
+function rulerFrameAtTick(tick: bigint, rate: FrameRate): number {
+  return Number(tick * rate.num) / Number(TICKS_PER_SECOND * rate.den);
+}
+
+/** Fractional frame spacings for the existing ruler prop interface, never snapped to frames. */
+export function rulerGridSteps(pxPerFrame: number, fps: number) {
+  const rate = frameRateFromFps(fps);
+  const majorSeconds = rulerMajorSeconds(pxPerFrame, fps);
+  const majorTicks = secondsToTicks(String(majorSeconds));
+  const minorTicksPerMajor = rulerMinorCount(majorSeconds);
+  const minorTicks = majorTicks / BigInt(minorTicksPerMajor + 1);
+  return {
+    majorFrames: rulerFrameAtTick(majorTicks, rate),
+    minorFrames: rulerFrameAtTick(minorTicks, rate),
+    minorTicksPerMajor,
+  };
+}
+
+/** Recover the tick steps once from the ruler's numeric props, not per mark. */
+export function rulerGridClock(fps: number, majorFrames: number, minorFrames: number) {
+  const rate = frameRateFromFps(fps);
+  const majorTicks = framePositionToTick(majorFrames, rate);
+  const minorTicks = framePositionToTick(minorFrames, rate);
+  return {
+    major: (ordinal: number) => {
+      const tick = BigInt(ordinal) * majorTicks;
+      return { tick, frame: rulerFrameAtTick(tick, rate), label: fmtRulerTick(tick) };
+    },
+    minorOffset: (ordinal: number) => rulerMarkFrame(ordinal, minorTicks, rate),
+  };
+}
+
+/** Whole centiseconds from a single absolute tick position. */
 function centiseconds(frames: number, fps: number): number {
-  return Math.floor((frames * 100) / fps);
+  return Number(floorDiv(framePositionToTick(frames, frameRateFromFps(fps)) * 100n, TICKS_PER_SECOND));
 }
 
 export function fmt(frames: number, fps: number): string {
@@ -208,7 +248,7 @@ export function fmt(frames: number, fps: number): string {
 }
 
 export function fmtClock(frames: number, fps: number): string {
-  const seconds = Math.floor(frames / fps);
+  const seconds = Number(floorDiv(framePositionToTick(frames, frameRateFromFps(fps)), TICKS_PER_SECOND));
   const hh = Math.floor(seconds / 3600);
   const mm = Math.floor((seconds % 3600) / 60);
   const ss = seconds % 60;
@@ -219,8 +259,9 @@ export function fmtClock(frames: number, fps: number): string {
 export function rulerMajorSeconds(pxPerFrame: number, fps: number): number {
   // finer steps so zoomed-in timelines get sub-second / few-second marks
   const options = [0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+  const rate = frameRateFromFps(fps);
   for (const s of options) {
-    if (s * fps * pxPerFrame >= RULER_LABEL_MIN_PX) return s;
+    if (rulerMarkFrame(1, secondsToTicks(String(s)), rate) * pxPerFrame >= RULER_LABEL_MIN_PX) return s;
   }
   return 600;
 }
@@ -235,7 +276,11 @@ export function rulerMinorCount(majorSec: number): number {
 }
 
 export function fmtRuler(frames: number, fps: number): string {
-  const total = centiseconds(frames, fps);
+  return fmtRulerTick(framePositionToTick(frames, frameRateFromFps(fps)));
+}
+
+function fmtRulerTick(tick: bigint): string {
+  const total = Number(floorDiv(tick * 100n, TICKS_PER_SECOND));
   if (total < 6000) {
     const ss = Math.floor(total / 100);
     const cs = total % 100;

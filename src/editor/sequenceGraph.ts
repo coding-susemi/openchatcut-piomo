@@ -384,7 +384,7 @@ export function resolveTimelineRenderPlan(
   ): number => {
     enterSequenceNode(traversal, timeline, path, edge);
     timelineIds.add(timeline.id);
-    let duration = Math.max(1, timeline.fps);
+    let duration = Math.max(1, Math.ceil(timeline.fps));
     for (const item of timeline.items) {
       if (item.kind !== 'sequence') {
         collectItemAsset(item);
