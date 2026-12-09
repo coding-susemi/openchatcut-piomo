@@ -1,8 +1,7 @@
 # OpenChatCut Rust workspace for the FilmCraft architecture port.
-# Crates are added in later plan todos, so members stays empty here.
 [workspace]
 resolver = "3"
-members = []
+members = ["crates/occ-time"]
 
 [workspace.package]
 edition = "2024"
