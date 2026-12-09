@@ -16,7 +16,7 @@ export interface DirectoryImportedFile {
   readonly height?: number;
   readonly sourceFps?: number;
   readonly compatibilityNormalized?: true;
-  readonly proxyKind?: 'alpha-webm';
+  readonly proxyKind?: 'alpha-webm' | 'vod';
 }
 
 /** Agent-initiated path import (issue #84): files or directories the agent
@@ -146,7 +146,7 @@ function isOptionalPositiveNumber(value: unknown): boolean {
 function isReadyDirectoryImport(file: Partial<DirectoryImportedFile>): boolean {
   if (file.kind === 'video') {
     return (file.compatibilityNormalized === true && file.proxyKind === undefined)
-      || (file.compatibilityNormalized === undefined && file.proxyKind === 'alpha-webm');
+      || (file.compatibilityNormalized === undefined && (file.proxyKind === 'alpha-webm' || file.proxyKind === 'vod'));
   }
   return file.compatibilityNormalized === undefined && file.proxyKind === undefined;
 }
@@ -170,7 +170,7 @@ export function isDirectoryImportedFile(value: unknown): value is DirectoryImpor
     && typeof file.storedName === 'string'
     && /^[A-Za-z0-9._-]+$/.test(file.storedName)
     && typeof file.contentHash === 'string'
-    && SHA256_HEX.test(file.contentHash)
+    && (SHA256_HEX.test(file.contentHash) || (file.contentHash === '' && typeof file.size === 'number' && file.size > 1.5 * 1024 ** 3))
     && typeof file.kind === 'string'
     && file.kind in MEDIA_KINDS
     && typeof file.size === 'number'

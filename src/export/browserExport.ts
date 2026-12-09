@@ -241,6 +241,18 @@ function staticBrowserBlocker(
       issues: ['codec=prores'],
     };
   }
+  const visibleTimelines = options.project && options.timelineId
+    ? new Set(resolveTimelineRenderPlan(options.project,options.timelineId).timelineIds) : null;
+  const timelines = visibleTimelines ? options.project!.timelines.filter(t=>visibleTimelines.has(t.id)) : [options.state];
+  const pool = options.project?.assets ?? options.state.assets ?? [];
+  if (timelines.some(t=>t.items.some(i=>{
+    if (i.kind !== 'video' && i.kind !== 'audio') return false;
+    const asset = pool.find(a=>a.id===i.sourceAssetId || a.src===i.src);
+    const src = (i.src ?? asset?.src ?? '').split(/[?#]/)[0];
+    return /(?:\.alpha\.webm|\.normalized\.mp4|\.(?:mov|mkv|avi|wmv|mts|m2ts))$/i.test(src)
+      || src === '/api/preview-proxy-file'
+      || [i.sourceFilename,asset?.sourceFilename].some(name=>name && name.split('.').pop()?.toLowerCase() !== src.split('.').pop()?.toLowerCase());
+  }))) return {status:'unsupported', reason:'Master media requires server preflight or decoding', issues:['master-preflight']};
   if (options.fps !== options.state.fps) {
     return {
       status: 'unsupported',
@@ -347,6 +359,36 @@ async function executeBrowserRender(
   }
 }
 
+// Do not route every native MP4 to the server just because its import recorded a hash.
+// Verify the same identity constraints as server preflight before handing bytes to WebCodecs.
+async function verifyBrowserMasters(options: BrowserExportOptions) {
+  const pool = options.project?.assets ?? options.state.assets ?? [];
+  const reachable = options.project && options.timelineId ? new Set(resolveTimelineRenderPlan(options.project,options.timelineId).timelineIds) : null;
+  const timelines = reachable ? options.project!.timelines.filter(t=>reachable.has(t.id)) : [options.state];
+  const proofs = new Map<string, {size:number;digest?:string;mtime?:number}>();
+  for (const t of timelines) for (const item of t.items) {
+    if (item.kind !== 'audio' && item.kind !== 'video') continue;
+    const asset = pool.find(a=>a.id===item.sourceAssetId || a.src===item.src);
+    const src = item.src ?? asset?.src;
+    if (!src?.startsWith('/media/uploads/')) continue;
+    const hashes = [item.sourceContentHash,asset?.sourceContentHash].filter(Boolean);
+    if (!hashes.length && asset?.sourceSize === undefined && asset?.sourceModifiedAt === undefined) continue;
+    const key = src + (hashes.length ? '#hash' : '');
+    let proof = proofs.get(key);
+    if (!proof) {
+      const q = new URLSearchParams({src,masterProof:'1'});
+      if (hashes.length) q.set('digest','1');
+      const response = await fetch('/api/preview-proxy?'+q,{signal:options.signal,cache:'no-store'});
+      if (!response.ok) throw Error('Cannot verify master; please relink '+(asset?.sourceFilename ?? src));
+      proof = await response.json() as {size:number;digest?:string;mtime?:number};
+      proofs.set(key,proof);
+    }
+    if (hashes.some(h=>h?.toLowerCase()!==proof.digest) || (asset?.sourceSize !== undefined && asset.sourceSize!==proof.size)
+      || (!hashes.length && asset?.sourceModifiedAt!==undefined && proof.mtime!==undefined && Math.abs(asset.sourceModifiedAt-proof.mtime)>1)) {
+      throw Error('Please relink the original master: '+(asset?.sourceFilename ?? src));
+    }
+  }
+}
 export async function renderTimelineInBrowser(options: BrowserExportOptions): Promise<BrowserExportAttempt> {
   throwIfAborted(options.signal);
   const blocker = staticBrowserBlocker(options);
@@ -354,6 +396,7 @@ export async function renderTimelineInBrowser(options: BrowserExportOptions): Pr
   const config = await loadBrowserRenderConfig(options);
   if ('status' in config) return config;
   throwIfAborted(options.signal);
+  await verifyBrowserMasters(options);
   return executeBrowserRender(options, config);
 }
 

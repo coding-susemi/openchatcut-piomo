@@ -21,7 +21,7 @@ function durationInProjectFrames(file: DirectoryImportedFile, projectFps: number
 }
 
 function assertPublishedVideoIsReady(file: DirectoryImportedFile): void {
-  if (file.kind !== 'video' || file.proxyKind === 'alpha-webm') return;
+  if (file.kind !== 'video' || file.proxyKind === 'alpha-webm' || file.proxyKind === 'vod') return;
   if (file.compatibilityNormalized !== true) {
     throw new Error(t('监听目录中的视频尚未完成兼容性处理'));
   }

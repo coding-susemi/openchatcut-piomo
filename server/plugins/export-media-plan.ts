@@ -22,6 +22,9 @@ import {
   type ResolvedUploadFile,
 } from '../media-dir.ts';
 import { resolveProductAsset } from '../product-assets.ts';
+import { exportMasterResolver } from '../export-media-sources.ts';
+import { uploadReadDirs, uploadNameOfSource } from '../media-dir.ts';
+import { probeVodSource } from '../vod-proxy/gopIndex.ts';
 import { safePublicFetch } from '../safe-public-fetch.ts';
 import { materializeExportReferences } from './export-reference-materialization.ts';
 import { tickAudioOutput, type TickAudioOutput } from '../../src/editor/tickAudioOutput.ts';
@@ -402,10 +405,22 @@ export async function materializeServerExportMedia<Value>(
   options: ServerExportMediaOptions = {},
 ): Promise<MaterializedServerExportMedia<Value>> {
   options.signal?.throwIfAborted();
+  const resolved = resolvedOptions(options);
+  const resolveMaster = exportMasterResolver(snapshot, [...new Set([resolved.uploadDirectory,...uploadReadDirs()])],
+    resolved.resolveUpload,resolved.resolveUploadReference,async name=>(await resolved.hydrateUpload(name,resolved.signal))?.file ?? null);
+  const masterPaths = new Map<string,string>();
+  for (const ref of collectExportMediaPlan(snapshot).references) {
+    resolved.signal?.throwIfAborted();
+    try { const src = await resolveMaster(ref); if (src !== ref.source) masterPaths.set(ref.source,src); }
+    catch (error) { resolved.signal?.throwIfAborted(); throw preflightFailure([issueFor(ref,'missing_source',String(error))]); }
+  }
+  if (masterPaths.size) {
+    snapshot = structuredClone(snapshot);
+    replaceMaterializedSources(snapshot,masterPaths,new WeakSet());
+  }
   const plan = { ...collectExportMediaPlan(snapshot), audioWindows: exportAudioWindows(snapshot) };
   options.signal?.throwIfAborted();
   if (plan.issues.length > 0) throw preflightFailure(plan.issues);
-  const resolved = resolvedOptions(options);
   const remoteReferences = plan.references.filter((reference) => /^https?:\/\//i.test(reference.source));
   const localReferences = plan.references.filter((reference) => !/^https?:\/\//i.test(reference.source));
   const replacements = new Map<string, string>();
@@ -425,6 +440,13 @@ export async function materializeServerExportMedia<Value>(
     );
     for (const [source, publicPath] of referenced.replacements) replacements.set(source, publicPath);
     localPaths.push(...referenced.localPaths);
+    for (const src of new Set(localReferences.map(r => r.source))) {
+      const name = uploadNameOfSource(src);
+      const file = name && /\.mov$/i.test(name) && resolved.resolveUpload(name);
+      if (file && (await probeVodSource(file, resolved.signal ?? new AbortController().signal)).alpha) {
+        replacements.set(src,(replacements.get(src) ?? src).split('#')[0]+'#master-alpha');
+      }
+    }
 
     const remoteIssues: ExportMediaIssue[] = [];
     const attemptedRemoteSources = new Set<string>();

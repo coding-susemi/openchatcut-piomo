@@ -3,6 +3,7 @@ import type {
   ProjectStoreRequest,
 } from '../../shared/project-store-transport.ts';
 import { revisionOf } from '../../src/agent/external-edit-session.ts';
+import { projectMasterUris } from '../../shared/project-master-uris.ts';
 import type { ProjectDoc } from '../../src/editor/types.ts';
 import { runProjectMigrations } from '../../src/persist/migrations/index.ts';
 import {
@@ -115,7 +116,7 @@ export function createProjectDocumentStoreOperation(withStoreLock: WithStoreLock
       // instance); the revision still increments for audit/ordering but is
       // no longer compared against the request's expected revision, so a
       // concurrent save can no longer fail with a revision mismatch.
-      const project = normalizedProject(request.value);
+      const project = projectMasterUris(normalizedProject(request.value));
       if (!project) throw new Error('project document CAS value is invalid or unsupported');
       const projectId = request.key.slice('project:'.length);
       return current.found

@@ -3,7 +3,7 @@ import { t } from '../i18n/locale';
 import { putMediaBlob } from '../persist/mediaBlobStore';
 import { extractAudioForAsr } from '../transcript/provider';
 import { extractAsrFromFile } from '../transcript/client-asr-extract';
-import { kindOf, probeMediaFile, type MediaMetadata } from './mediaProbe';
+import { kindOf, probeMediaFile, probeUploadedMaster, type MasterProbe, type MediaMetadata } from './mediaProbe';
 import { createMediaSourceRevision } from '../editor/mediaSourceRevision';
 import { normalizeSha256Hash } from '../../shared/content-hash';
 import { projectFileAssetKind } from './projectFile';
@@ -65,7 +65,8 @@ export interface DesktopLocalMediaImport {
   src: string;
   storedName: string;
   contentHash?: string;
-  proxyKind?: 'alpha-webm';
+  proxyKind?: 'alpha-webm' | 'vod';
+  masterProbe?: MasterProbe;
 }
 
 export interface DesktopLocalMediaApi {
@@ -90,7 +91,7 @@ async function importDesktopLocalMedia(
 ): Promise<DesktopLocalMediaImport | null> {
   if (!api?.importLocalMedia) return null;
   const imported = await api.importLocalMedia(file);
-  if (!imported) return null;
+  if (!imported || imported.proxyKind === 'vod') return imported;
   if (!/\.mov$/i.test(imported.storedName) || !api.prepareTransparentMovProxy) return imported;
   const proxy = await api.prepareTransparentMovProxy(imported.storedName).catch(() => null);
   return proxy ? { ...imported, src: proxy.src, proxyKind: 'alpha-webm' } : imported;
@@ -120,7 +121,7 @@ export function shouldNormalizeImportedVideo(
   kind: MediaAssetKind,
   desktopImport: DesktopLocalMediaImport | null,
 ): boolean {
-  return kind === 'video' && desktopImport?.proxyKind !== 'alpha-webm';
+  return kind === 'video' && !desktopImport?.proxyKind;
 }
 
 type ImportUploadedInfo = Parameters<NonNullable<ImportMediaHooks['onUploaded']>>[0];
@@ -390,6 +391,10 @@ async function resolveReadySource(
   hooks: ImportMediaHooks,
 ): Promise<ReadyMediaSource> {
   const { fps, kind, meta } = prepared;
+  const master = uploaded.desktopImport?.masterProbe ?? (kind === 'video' && !uploaded.desktopImport
+    ? await probeUploadedMaster(uploaded.src) : null);
+  if (master) return {src:uploaded.src, width:master.width, height:master.height,
+    durationInFrames:Math.max(1, Math.round(master.duration*fps))};
   if (!shouldNormalizeImportedVideo(kind, uploaded.desktopImport)) {
     return {
       src: uploaded.src,

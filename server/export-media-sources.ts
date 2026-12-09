@@ -4,7 +4,10 @@
 // watched-folder/agent-path import) has no file there, just
 // .references/<name>.json pointing at the user's original.
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, extname, join } from 'node:path';
+import { stat } from 'node:fs/promises';
+import { sha256File } from '../shared/node-content-hash.ts';
+import type { ExportMediaReference } from '../src/export/exportMediaPlan.ts';
 import type {
   ExportMediaSource,
   ExportMediaSourceMap,
@@ -72,23 +75,49 @@ function derivedOriginal(
   return null;
 }
 
-/** Where one `/media/uploads/<name>` source lives on disk, in upload read order. */
+function unwrapProxy(source: string): string {
+  if (!source.startsWith('/api/preview-proxy-file?')) return source;
+  return new URL(source, 'http://localhost').searchParams.get('src') ?? '';
+}
+function masterCandidates(name: string, dirs: readonly string[]) {
+  const suffix = DERIVED_SUFFIXES.find(s => name.endsWith(s));
+  if (!suffix) return [];
+  const stem = name.slice(0,-suffix.length);
+  const refs = cachedReferenceListing();
+  return [...new Set(dirs.flatMap(dir=>{
+    let files: string[] = [];
+    try { files = readdirSync(dir); } catch { /* offline directory */ }
+    return [...files,...refs(dir)].filter(n=>isSafeUploadName(n) && basename(n,extname(n)) === stem
+      && /\.(mov|avi|mkv|mp4|m4v|webm|wmv|m2ts|ts|mpg|mpeg|mts|3gp|3g2)$/i.test(n));
+  }))];
+}
+
+/** Where one /media/uploads source lives on disk, in upload read order. */
 export function resolveExportMediaSource(
   source: string,
   directories: readonly string[],
   listing: ReferenceListing = cachedReferenceListing(),
 ): ExportMediaSource | null {
-  const name = uploadNameOfSource(source);
+  const name = uploadNameOfSource(unwrapProxy(source));
   if (!name) return null;
   for (const directory of directories) {
     const local = join(directory, name);
     if (existsSync(local)) {
-      const originalPath = derivedOriginal(name, directories, listing);
+      let originalPath = derivedOriginal(name, directories, listing);
+      if (!originalPath && DERIVED_SUFFIXES.some(s=>name.endsWith(s))) {
+        const matches = masterCandidates(name,directories);
+        // With multiple references the stem is ambiguous, even if one is a less common video format.
+        const stem = name.slice(0,-DERIVED_SUFFIXES.find(s=>name.endsWith(s))!.length);
+        const refs = new Set(directories.flatMap(d=>listing(d).filter(n=>n.startsWith(stem+'.'))));
+        if (matches.length===1 && !refs.size) originalPath=resolveExportMediaSource('/media/uploads/'+matches[0],directories,listing)?.path ?? null;
+      }
       return originalPath ? { path: local, originalPath } : { path: local };
     }
     const referenced = resolveMediaReference(directory, name);
     if (referenced) return { path: referenced, originalPath: referenced };
   }
+  const candidates = masterCandidates(name,directories);
+  if (candidates.length === 1) return resolveExportMediaSource('/media/uploads/'+candidates[0],directories,listing);
   // A reference whose source moved still names the original, which an NLE
   // can offer to relink; the upload name itself never existed as a file.
   for (const directory of directories) {
@@ -103,6 +132,50 @@ export function resolveExportMediaSource(
  * be read. Production passes media-timecode.ts's ffprobe reader.
  */
 export type StartProbe = (path: string) => Promise<ExportMediaStart | null>;
+
+type Identity = { id?: string; src?: string; kind?: string; sourceFilename?: string; sourceContentHash?: string;
+  sourceSize?: number; sourceModifiedAt?: number; sourceAssetId?: string };
+type IdentityContainer = {id?:string; items?:Identity[]; assets?:Identity[]; timelines?:IdentityContainer[]};
+export function exportMasterResolver(snapshot: unknown, dirs: readonly string[], lookup: (name:string)=>string|null,
+  reference: (name:string)=>string|null, hydrate: (name:string)=>Promise<string|null>) {
+  const root = (snapshot ?? {}) as IdentityContainer;
+  const timelines = root.timelines ?? [root];
+  const assets = [...(root.assets ?? []), ...timelines.flatMap(t=>t.assets??[])];
+  const hashes = new Map<string,Promise<string>>();
+  return async (r:ExportMediaReference) => {
+    const source = unwrapProxy(r.source);
+    let name = uploadNameOfSource(source);
+    if (!name) return r.source;
+    const timeline = timelines.find(t=>t.id===r.timelineId) ?? root;
+    const item = timeline.items?.find(i=>i.id===r.itemId);
+    const primary = r.field === 'src' && (item?.kind === 'audio' || item?.kind === 'video');
+    const asset = primary ? assets.find(a=>a.id === (r.assetId ?? item.sourceAssetId)) ?? assets.find(a=>a.src===source) : undefined;
+    const identities = primary ? [item,asset].filter((i): i is Identity=>!!i) : [];
+    const filename = identities.find(i=>i.sourceFilename)?.sourceFilename;
+    const relink = () => { throw Error('Please relink the original master: '+(filename ?? name)); };
+    const suffix = DERIVED_SUFFIXES.find(s=>name!.endsWith(s));
+    if (suffix) {
+      const extension = filename ? extname(filename) : suffix === '.alpha.webm' ? '.mov' : '';
+      const candidates = extension ? [name.slice(0,-suffix.length)+extension.toLowerCase()] : masterCandidates(name,dirs);
+      if (candidates.length !== 1 || !isSafeUploadName(candidates[0])) return relink();
+      name = candidates[0];
+    }
+    if (identities.some(i=>i.sourceFilename && extname(i.sourceFilename).toLowerCase() !== extname(name!).toLowerCase())) return relink();
+    if (identities.some(i=>i.sourceContentHash || i.sourceSize !== undefined || i.sourceModifiedAt !== undefined) || suffix) {
+      const path = lookup(name) ?? await hydrate(name);
+      if (!path) return relink();
+      const s = await stat(path);
+      for (const i of identities) {
+        if (i.sourceSize !== undefined && i.sourceSize !== s.size) return relink();
+        if (i.sourceContentHash) {
+          if (!hashes.has(path)) hashes.set(path,sha256File(path));
+          if (await hashes.get(path) !== i.sourceContentHash.toLowerCase()) return relink();
+        } else if (i.sourceModifiedAt !== undefined && reference(name) && Math.abs(s.mtimeMs-i.sourceModifiedAt)>1) return relink();
+      }
+    }
+    return suffix ? '/media/uploads/'+name : source;
+  };
+}
 /** As StartProbe, with undefined for a file that could not be read in time. */
 type RequestStartProbe = (path: string) => Promise<ExportMediaStart | null | undefined>;
 

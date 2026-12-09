@@ -1,5 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { existsSync } from 'node:fs';
+import { sha256File } from '../shared/node-content-hash.ts';
+import { stat } from 'node:fs/promises';
+import { resolveUploadReference } from './media-dir.ts';
+import { buildChunk, cachedChunk, epochOf, pinChunk } from './vod-proxy/chunkStore.ts';
+import { playlistWindows, probeVodSource } from './vod-proxy/gopIndex.ts';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { ffmpegBin, ffprobeBin } from './media-binaries.ts';
 import { ffmpegThreadArgs, spawnMediaProcess } from './media-process.ts';
@@ -8,7 +13,7 @@ const PROBE_TIMEOUT_MS = 60_000;
 const PROXY_TIMEOUT_MS = 30 * 60_000;
 export const GOP_SAMPLE_SECONDS = 12;
 const LONG_GOP_SECONDS = 4;
-const MAX_CAPTURE_CHARS = 128 * 1024;
+const MAX_CAPTURE_CHARS = 1024 * 1024;
 const DIRECT_CODECS = new Set(['h264', 'vp8', 'vp9', 'av1']);
 
 export interface PreviewSourceProbe {
@@ -157,11 +162,13 @@ interface PreviewProxyDependencies {
   logError: (message: string) => void;
 }
 
+type ViewportChunk = Awaited<ReturnType<typeof buildChunk>> & { previewSrc: string };
 type ProxyPayload = {
   source: Omit<PreviewSourceProbe, 'unstableCodec'> & { src: string };
   proxy:
     | { status: 'not-needed'; reason: string }
-    | { status: 'ready'; reason: string; previewSrc: string }
+    | { status: 'ready'; reason: string; previewSrc: string; thumbnailSrc?: string;
+        kind?: 'vod-viewport'; chunk?: ViewportChunk }
     | { status: 'failed'; reason: string; error: string };
 };
 
@@ -196,6 +203,18 @@ async function createProxyPayload(
 ): Promise<ProxyPayload> {
   const probe = await probePreviewSource(hit.file, signal);
   const source = sourcePayload(src, probe);
+  if (probe.longGop || isVod(hit,probe)) {
+    const epoch = epochOf(hit.source);
+    const timeMs = 0; // The initial viewport is centered on the source in-point.
+    const path = deps.cachePath(hit.name,hit.source,'vod-'+timeMs,/\.mov$/i.test(hit.name)?'webm':'mp4');
+    const chunk = await buildChunk(hit,path,timeMs/1000,signal,deps.atomicBuild);
+    const base = '/api/preview-proxy-file?';
+    const chunkSrc = base+new URLSearchParams({src,epoch,timeMs:String(timeMs),segment:'1'});
+    return { source, proxy: { status:'ready', reason:'vod-viewport', kind:'vod-viewport', chunk:{...chunk,previewSrc:chunkSrc},
+      previewSrc:base+new URLSearchParams({src,epoch,playlist:'1'}),
+      thumbnailSrc:chunkSrc,
+    } };
+  }
   const reason = previewProxyReason(probe, force);
   if (!reason) return { source, proxy: { status: 'not-needed', reason: 'source-compatible' } };
   const previewSrc = `/api/preview-proxy-file?src=${encodeURIComponent(src)}`;
@@ -219,6 +238,24 @@ async function createProxyPayload(
   }
 }
 
+/** Ingest and the metadata-only endpoint must not normalize away a seek-hostile master
+ * before the player can ask for its first viewport. Sample GOPs only if the cheap criteria miss. */
+export async function needsVodAtIngest(hit: PreviewHit, probe: Pick<PreviewSourceProbe,'width'|'height'|'durationMs'>, signal: AbortSignal) {
+  return isVod(hit,probe) || (probe.durationMs > LONG_GOP_SECONDS*2000 && (await probePreviewSource(hit.file,signal)).longGop);
+}
+function isVod(hit: PreviewHit, probe: Pick<PreviewSourceProbe,'width'|'height'|'durationMs'>) {
+  return /\.mov$/i.test(hit.name) || hit.source.size > 1.5*1024**3 || probe.durationMs >= 3600000 || probe.width>1920 || probe.height>1080;
+}
+function chunkRequest(url: URL, hit: PreviewHit, deps: PreviewProxyDependencies) {
+  const value = url.searchParams.get('timeMs');
+  if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw Error('invalid seek');
+  const epoch = epochOf(hit.source);
+  if (url.searchParams.has('epoch') && url.searchParams.get('epoch') !== epoch) throw Error('stale VOD source epoch');
+  const timeMs = Number(value);
+  const path = deps.cachePath(hit.name,hit.source,'vod-'+timeMs,/\.mov$/i.test(hit.name)?'webm':'mp4');
+  return {path, timeMs, epoch};
+}
+
 export async function handlePreviewProxy(
   req: IncomingMessage,
   res: ServerResponse,
@@ -229,6 +266,29 @@ export async function handlePreviewProxy(
     if (!hit) return;
     const url = new URL(req.url ?? '/', 'http://localhost');
     const src = url.searchParams.get('src') ?? '';
+    if (url.searchParams.has('masterProof')) {
+      // Managed copies do not retain the original filesystem mtime. Hashes are authoritative across copies.
+      const epoch = epochOf(hit.source);
+      const wantHash = url.searchParams.has('digest');
+      const digest = wantHash ? await deps.runDerivative(req,res,hit.file+'#digest:'+epoch,()=>sha256File(hit.file)) : undefined;
+      if (epochOf(await stat(hit.file)) !== epoch) throw Error('master changed during preflight');
+      res.setHeader('Cache-Control','no-store');
+      deps.sendJson(res,200,{digest,size:hit.source.size,mtime:resolveUploadReference(hit.name)?hit.source.mtimeMs:undefined}); return;
+    }
+    if (url.searchParams.has('probe')) {
+      const epoch = epochOf(hit.source);
+      const info = await deps.runDerivative(req,res,hit.file+'#ingest:'+epoch,async signal=>{
+        const s = await probeVodSource(hit.file,signal);
+        return {...s,epoch,vod:await needsVodAtIngest(hit,{...s,durationMs:s.duration*1000},signal)};
+      });
+      deps.sendJson(res,200,info); return;
+    }
+    if (url.searchParams.has('timeMs')) {
+      const {path,timeMs,epoch} = chunkRequest(url,hit,deps);
+      const chunk = await deps.runDerivative(req,res,path,signal=>buildChunk(hit,path,timeMs/1000,signal,deps.atomicBuild));
+      if (!res.destroyed) deps.sendJson(res,200,{...chunk,epoch,kind:'vod-viewport',status:'ready',previewSrc:'/api/preview-proxy-file?'+new URLSearchParams({src,timeMs:String(timeMs),epoch})});
+      return;
+    }
     const force = url.searchParams.get('force') === '1';
     const proxyPath = deps.cachePath(hit.name, hit.source, 'proxy', 'mp4');
     const statusPath = deps.cachePath(hit.name, hit.source, 'proxy-status', 'json');
@@ -255,6 +315,31 @@ export async function handlePreviewProxyFile(
     const hit = await deps.resolve(req, res);
     if (!hit) return;
     const proxyPath = deps.cachePath(hit.name, hit.source, 'proxy', 'mp4');
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.searchParams.has('playlist')) {
+      const epoch = epochOf(hit.source);
+      if (url.searchParams.get('epoch') !== epoch) throw Error('stale VOD source epoch');
+      const source = await deps.runDerivative(req,res,hit.file+'#probe:'+epoch,signal=>probeVodSource(hit.file,signal));
+      const windows = playlistWindows(Math.round(source.duration*1000)/1000);
+      const lines = ['#EXTM3U','#EXT-X-VERSION:3','#EXT-X-TARGETDURATION:8','#EXT-X-PLAYLIST-TYPE:VOD'];
+      const src = url.searchParams.get('src') ?? '';
+      for (const [i,w] of windows.entries()) {
+        if (i) lines.push('#EXT-X-DISCONTINUITY');
+        lines.push('#EXTINF:'+(w.end-w.start).toFixed(6)+',', '/api/preview-proxy-file?'+new URLSearchParams({src,epoch,timeMs:String(w.timeMs),segment:'1'}));
+      }
+      res.setHeader('Content-Type','application/vnd.apple.mpegurl');
+      res.end(lines.concat('#EXT-X-ENDLIST','').join('\n')); return;
+    }
+    if (url.searchParams.has('timeMs')) {
+      const {path,timeMs} = chunkRequest(url,hit,deps);
+      if (url.searchParams.has('segment')) {
+        await deps.runDerivative(req,res,path,signal=>buildChunk(hit,path,timeMs/1000,signal,deps.atomicBuild));
+      }
+      if (!cachedChunk(path)) { deps.sendJson(res,404,{error:'VOD chunk is not ready'}); return; }
+      const release = pinChunk(path);
+      try { await deps.serveCached(req,res,path); } finally { release(); }
+      return;
+    }
     if (!existsSync(proxyPath)) {
       deps.sendJson(res, 404, { error: 'preview proxy is not ready' });
       return;

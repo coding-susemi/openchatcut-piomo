@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+import type { LocalMediaImport } from '../server/local-media-import.ts';
 import {
   importLocalMediaFromFile,
   type LocalMediaPreloadDependencies,
@@ -93,7 +94,7 @@ export interface OpenChatCutDesktopApi {
   selectExportDirectory(): Promise<DesktopExportDirectoryGrant | null>;
   selectExportFile(suggestedFilename: string): Promise<DesktopExportFileGrant | null>;
   restoreExportDirectory(): Promise<DesktopExportDirectoryGrant | null>;
-  importLocalMedia(file: File): Promise<{ src: string; storedName: string; contentHash: string } | null>;
+  importLocalMedia(file: File): Promise<LocalMediaImport | null>;
   prepareTransparentMovProxy(storedName: string): Promise<{ src: string } | null>;
   startImportDirectoryWatch(
     projectId: string,

@@ -6,6 +6,13 @@ export interface MediaMetadata {
   height?: number;
 }
 
+export interface MasterProbe { width: number; height: number; duration: number; }
+export async function probeUploadedMaster(src: string): Promise<MasterProbe | null> {
+  const response = await fetch('/api/preview-proxy?' + new URLSearchParams({src, probe:'1'}));
+  if (!response.ok) throw Error('Master metadata probe failed (' + response.status + ')');
+  const probe = await response.json();
+  return probe.vod && [probe.width,probe.height,probe.duration].every(n => Number.isFinite(n) && n>0) ? probe : null;
+}
 const IMAGE_SECONDS = 5;
 const GIF_SECONDS_FALLBACK = 5;
 // Keep these aligned with the server normalize-media video path: an empty or

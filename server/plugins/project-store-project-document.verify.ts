@@ -4,7 +4,8 @@ import { CURRENT_PROJECT_VERSION } from '../../shared/project-version.ts';
 import { revisionOf } from '../../src/agent/external-edit-session.ts';
 import { INITIAL } from '../../src/editor/initial.ts';
 import type { ProjectDoc } from '../../src/editor/types.ts';
-import { docFromTimeline } from '../../src/persist/projectStore.ts';
+import { createProject, docFromTimeline, loadProject } from '../../src/persist/projectStore.ts';
+import { clipPreviewSrc, setClipPreviewAttached } from '../../src/media/previewMedia.ts';
 import {
   projectEditOwnershipKey,
   renewedProjectEditOwnership,
@@ -65,6 +66,32 @@ const stale = await compareAndSwap({
 assert.equal(stale.accepted, true, 'CAS removed: a save with a stale revision still lands');
 const landed = entries.get(projectKey) as { timelines?: readonly { width: number }[] };
 assert.equal(landed.timelines?.[0]?.width, 720, 'the latest write wins');
+
+// Even an explicitly supplied playback projection must not reach either backing store.
+const master = '/media/uploads/camera.mov';
+const uri = '/api/preview-proxy-file?' + new URLSearchParams({src:master,epoch:'1',playlist:'1'});
+setClipPreviewAttached('cut',true);
+const attached = clipPreviewSrc('cut',master,{status:'ready',reason:'vod-viewport',previewSrc:uri})!;
+assert.equal(attached,uri);
+const projected = docFromTimeline({...INITIAL,items:[{id:'cut',kind:'video',track:'V1',name:'cut',src:master,startFrame:0,durationInFrames:30}]});
+projected.timelines[0]!.items[0]!.src = attached;
+projected.assets = [{id:'asset',kind:'video',name:'camera',src:attached,durationInFrames:30}];
+const saveProjection = (value:ProjectDoc) => compareAndSwap({operation:'project-document-write',key:projectKey,
+  expectedRevision:originalRevision,ownerId:claim.ownerId,ownershipEpoch:claim.epoch,value});
+assert.equal((await saveProjection(projected)).accepted,true);
+function assertMasterOnly(doc:ProjectDoc) {
+  assert.equal(doc.timelines[0]!.items[0]!.src,master);
+  assert.equal(doc.assets[0]!.src,master);
+  assert.ok(!JSON.stringify(doc).includes('/api/preview-proxy'));
+}
+assertMasterOnly(entries.get(projectKey) as ProjectDoc);
+const created = await createProject('attached',projected);
+assertMasterOnly((await loadProject(created.id))!);
+assert.equal(projected.timelines[0]!.items[0]!.src,attached,'saving does not mutate the player');
+projected.timelines[0]!.items[0]!.src='/api/preview-proxy-file?playlist=1';
+await assert.rejects(saveProjection(projected),/relink/);
+assertMasterOnly(entries.get(projectKey) as ProjectDoc);
+setClipPreviewAttached('cut',undefined);
 
 const future = { version: CURRENT_PROJECT_VERSION + 100, sentinel: 'preserve-raw' };
 entries.set(projectKey, future);

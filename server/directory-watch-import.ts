@@ -317,7 +317,7 @@ interface ResolvedDirectoryPublication {
   readonly storedName: string;
   readonly probe: DirectoryMediaProbe;
   readonly compatibilityNormalized?: true;
-  readonly proxyKind?: 'alpha-webm';
+  readonly proxyKind?: 'alpha-webm' | 'vod';
 }
 
 async function resolveDirectoryPublication(
@@ -352,6 +352,10 @@ async function resolveDirectoryPublication(
       dependencies.probeMedia(storedPath, kind, request.signal), request.cancelled,
     );
     return { src: imported.src, storedName: imported.storedName, probe };
+  }
+  if (imported.proxyKind === 'vod' && imported.masterProbe) {
+    const {width,height,duration:durationSeconds,fps:sourceFps} = imported.masterProbe;
+    return {src:imported.src,storedName:imported.storedName,probe:{width,height,durationSeconds,sourceFps},proxyKind:'vod'};
   }
   const proxy = await checked(
     dependencies.createTransparentMovProxy(imported.storedName, request.signal), request.cancelled,
