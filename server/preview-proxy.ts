@@ -283,6 +283,11 @@ export async function handlePreviewProxy(
       });
       deps.sendJson(res,200,info); return;
     }
+    if (url.searchParams.has('codecOnly')) {
+      const probe = await deps.runDerivative(req, res, hit.file+'#codec:'+epochOf(hit.source),
+        signal => probeVodSource(hit.file, signal));
+      deps.sendJson(res, 200, { codec: probe.codec }); return;
+    }
     if (url.searchParams.has('timeMs')) {
       const {path,timeMs,epoch} = chunkRequest(url,hit,deps);
       const chunk = await deps.runDerivative(req,res,path,signal=>buildChunk(hit,path,timeMs/1000,signal,deps.atomicBuild));

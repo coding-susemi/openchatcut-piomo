@@ -2,6 +2,11 @@ import { memo, type RefObject } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
 import { TimelineComposition, type TimelineCompositionProps } from '../../editor/TimelineComposition';
 import { PREVIEW_SHARED_AUDIO_TAGS } from '../previewAudioPool';
+import { PreviewSourceBoundary } from './PreviewSourceBoundary';
+
+function PreviewComposition(props: TimelineCompositionProps & { sourceKey?: string }) {
+  return <PreviewSourceBoundary sourceKey={props.sourceKey}><TimelineComposition {...props} /></PreviewSourceBoundary>;
+}
 
 interface PreviewPlayerSurfaceProps {
   playerRef: RefObject<PlayerRef | null>;
@@ -25,7 +30,7 @@ export const PreviewPlayerSurface = memo(function PreviewPlayerSurface({
   return (
     <Player
       ref={playerRef}
-      component={TimelineComposition}
+      component={PreviewComposition}
       inputProps={inputProps}
       durationInFrames={durationInFrames}
       fps={fps}

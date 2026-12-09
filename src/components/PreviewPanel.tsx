@@ -32,9 +32,10 @@ import { appendDroppedManualCaption } from '../captions/manualCaptions';
 import { Icon } from './icons';
 import { useT } from '../i18n/locale';
 import { ReviewCommentsButton, type ReviewOpenRequest } from '../review/ReviewCommentsButton';
-import { usePreviewProjectDoc } from '../media/previewMedia';
+import { handlePreviewVideoError, usePreviewProjectDoc } from '../media/previewMedia';
 import { useContentStableProject, useContentStableTimeline } from '../editor/selectionStable';
 import { PreviewPlayerSurface } from './preview/PreviewPlayerSurface';
+import { PreviewSourceBoundary } from './preview/PreviewSourceBoundary';
 import { PreviewSourceToggle } from './preview/PreviewSourceToggle';
 import { useVisibleMediaLoading } from './preview/useVisibleMediaLoading';
 import type { SlipPreview } from '../editor/slip';
@@ -77,7 +78,11 @@ interface PreviewPanelProps {
   hoverPreviewFrame?: number | null;
 }
 
-function CachedPlayback(props: TimelineCompositionProps & { segments: SegmentSnapshot | null }) {
+type CachedPlaybackProps = TimelineCompositionProps & { segments: SegmentSnapshot | null; sourceKey?: string };
+function CachedPlayback(props: CachedPlaybackProps) {
+  return <PreviewSourceBoundary sourceKey={props.sourceKey}><CachedPlaybackContent {...props} /></PreviewSourceBoundary>;
+}
+function CachedPlaybackContent(props: CachedPlaybackProps) {
   const frame = useCurrentFrame();
   const [failed, setFailed] = useState<string | null>(null);
   const hit = cachedPictureAt(props.segments, frame);
@@ -144,13 +149,18 @@ export const PreviewPanel = memo(function PreviewPanel({
       && transition.incomingItemId === selectedItem.id);
   }, [selectedItem, state.transitions]);
   const playerSelectedItemId = selectionAffectsPlayer ? selectedItem?.id : undefined;
-  const playerInputProps = useMemo<TimelineCompositionProps>(() => ({
+  const sourceKey = useMemo(() => JSON.stringify(preview.project.timelines
+    .filter(timeline => preview.plan.timelineIds.includes(timeline.id))
+    .flatMap(timeline => timeline.items.filter(i => i.kind === 'video').map(i => i.src))),
+  [preview.project, preview.plan]);
+  const playerInputProps = useMemo(() => ({
+    sourceKey,
     state: preview.state,
     project: preview.project,
     timelineId,
     ...(playerSelectedItemId ? { selectedItemId: playerSelectedItemId } : {}),
     onSelectedPreviewStatus: stableStatusListener,
-  }), [preview.state, preview.project, timelineId, playerSelectedItemId, stableStatusListener]);
+  }), [sourceKey, preview.state, preview.project, timelineId, playerSelectedItemId, stableStatusListener]);
   const thumbnailInputProps = useMemo(() => ({
     state: preview.state,
     project: preview.project,
@@ -347,11 +357,7 @@ export const PreviewPanel = memo(function PreviewPanel({
           }} onErrorCapture={(event) => {
             if (!(event.target instanceof HTMLVideoElement)) return;
             const failedUrl = event.target.currentSrc || event.target.src;
-            const source = preview.proxies.find(({ src, proxy }) => {
-              const urls = [src, proxy.status === 'ready' ? proxy.previewSrc : ''].filter(Boolean);
-              return urls.some((url) => new URL(url, window.location.href).href === failedUrl);
-            });
-            if (source) preview.requestFallback(source.src);
+            handlePreviewVideoError(preview.proxies, failedUrl, window.location.href);
           }}>
             {('colorPipeline' in renderProject && renderProject.colorPipeline === 'linear-f32') ? <Player
               ref={playerRef} component={CachedPlayback} inputProps={{ ...playerInputProps, segments }}
@@ -371,6 +377,7 @@ export const PreviewPanel = memo(function PreviewPanel({
             {!fullscreen && hoverPreviewFrame !== null && (
               <div className="cc-preview-hover-frame" aria-label={t('时间线悬停预览')}>
                 <Thumbnail
+                  key={sourceKey}
                   component={TimelineComposition}
                   inputProps={thumbnailInputProps}
                   frameToDisplay={hoverPreviewFrame}
@@ -393,7 +400,7 @@ export const PreviewPanel = memo(function PreviewPanel({
               </div>
             )}
             {(pendingProxies > 0 || failedProxies.length > 0) && (
-              <div role="status" style={{
+              <div role="status" data-preview-source-status={failedProxies.length ? 'failed' : 'loading'} style={{
                 position: 'absolute', bottom: 8, left: 8, zIndex: 12,
                 maxWidth: 'calc(100% - 16px)', padding: '5px 8px', borderRadius: 5,
                 background: themeAlpha.shadow(0.84), color: failedProxies.length ? theme.accent : theme.textMuted,

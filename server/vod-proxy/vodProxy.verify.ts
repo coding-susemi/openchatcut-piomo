@@ -57,6 +57,7 @@ try {
   };
   try {
     const query = '/api/preview-proxy?src='+encodeURIComponent(master);
+    assert.deepEqual(await (await realFetch(origin+query+'&codecOnly=1')).json(), { codec: 'h264' });
     const ingest = await (await realFetch(origin+query+'&probe=1')).json();
     assert.equal(ingest.vod,true,'ingest must keep the long-GOP master');
     const payload=await (await realFetch(origin+query)).json();
@@ -93,6 +94,7 @@ try {
     '-vf',"select='not(eq(mod(n,7),3))'",'-fps_mode','vfr','-c:v','prores_ks','-profile:v','4',file]);
   const source = await stat(file), hit = {file,source};
   const s = await probeVodSource(file,signal);
+  assert.equal(s.codec,'prores');
   assert.equal(s.width,80); assert.equal(s.height,48); assert.equal(s.duration,16); assert.equal(s.alpha,true);
   const imported = await importLocalMedia(file,'clip.mov',{stat, hashFile:sha256File,registerReference:async()=>{}});
   assert.equal(imported.proxyKind,'vod'); assert.equal(imported.masterProbe?.duration,16);
@@ -100,7 +102,8 @@ try {
   assert.equal(cachedChunk(path),undefined);
   const ready = {status:'ready', reason:'vod-viewport', previewSrc:'/api/preview-proxy-file?playlist=1'} as const;
   setClipPreviewAttached('a',true); setClipPreviewAttached('b',false);
-  assert.equal(clipPreviewSrc('a',file,ready),ready.previewSrc); assert.equal(clipPreviewSrc('b',file,ready),file);
+  assert.equal(clipPreviewSrc('a',file,ready),ready.previewSrc);
+  assert.equal(clipPreviewSrc('b',file,ready),ready.previewSrc,'detaching never exposes an unprobed MOV');
   setClipPreviewAttached('a',undefined); setClipPreviewAttached('b',undefined);
   const chunk = await buildChunk(hit,path,12,signal,atomic);
   assert.deepEqual([chunk.start,chunk.end],[8,16]);

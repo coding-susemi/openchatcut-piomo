@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { SlipPreview } from '../editor/slip';
 import { useT } from '../i18n/locale';
+import { usePreviewMediaSource } from '../media/previewMedia';
 
 interface SourceFrameProps {
   src: string;
@@ -12,25 +13,28 @@ interface SourceFrameProps {
 
 function SourceFrame({ src, frame, fps, label, audio }: SourceFrameProps) {
   const ref = useRef<HTMLVideoElement>(null);
+  const time = Math.max(0, frame) / Math.max(1, fps);
+  const preview = usePreviewMediaSource(src, !audio, time);
   const seek = useCallback(() => {
     const media = ref.current;
     if (!media || media.readyState === 0) return;
-    const targetSeconds = Math.max(0, frame) / Math.max(1, fps);
+    const targetSeconds = time - preview.offset;
     const maxSeconds = Number.isFinite(media.duration)
       ? Math.max(0, media.duration - 1 / Math.max(1, fps))
       : targetSeconds;
     media.currentTime = Math.min(targetSeconds, maxSeconds);
-  }, [fps, frame]);
+  }, [fps, time, preview.offset]);
 
   useEffect(seek, [seek]);
 
   return (
     <figure className="cc-slip-two-up-frame">
       <div className="cc-slip-two-up-media">
-        {!audio && (
+        {!audio && preview.previewSrc && (
           <video
             ref={ref}
-            src={src}
+            src={preview.previewSrc}
+            onError={preview.requestFallback}
             muted
             playsInline
             preload="auto"
