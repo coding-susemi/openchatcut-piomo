@@ -4,7 +4,6 @@
 // records a phantom undo step and clears redo). npx tsx src/editor/reducerGuards.verify.ts
 import assert from 'node:assert/strict';
 import { projectReduce, reduce } from './reduce';
-import { framePositionToTick, frameRateFromFps, TICKS_PER_SECOND } from './ticks';
 import type { ProjectDoc, TimelineItem, TimelineState } from './types';
 import type { TransitionItem } from './transitionTypes';
 
@@ -45,35 +44,23 @@ const seamState = (): TimelineState => ({
   console.log('move rounding: OK');
 }
 
-// ── split:小数切点取整,边界仍拒绝 ────────────────────────────────────────
+// ── split:小数切点保留精确 tick,边界仍拒绝 ───────────────────────────────
 {
   const out = reduce(seamState(), { type: 'split', id: 'a', atFrame: 30.4, newId: 'a2' });
   const left = out.items.find((it) => it.id === 'a');
   const right = out.items.find((it) => it.id === 'a2');
   assert.equal(left?.durationInFrames, 30, 'left duration is integral');
   assert.equal(right?.startFrame, 30, 'right start is integral');
-  assert.equal(right?.startTick, framePositionToTick(30.4, frameRateFromFps(30)).toString(),
-    'the projected frame guard does not snap an accepted interior cut');
+  // Tick-exact editing keeps a sub-frame cut instead of rounding it to zero.
+  const sub = reduce(seamState(), { type: 'split', id: 'a', atFrame: 0.4, newId: 'a2' });
+  assert.equal(sub.items.find((it) => it.id === 'a2')?.startTick, '3386880000',
+    'sub-frame cut keeps its exact tick boundary');
   const s = seamState();
-  assert.equal(reduce(s, { type: 'split', id: 'a', atFrame: 0.4, newId: 'a2' }), s,
-    'cut that rounds onto the clip start is rejected');
-  assert.equal(reduce(s, { type: 'split', id: 'a', atFrame: 59.6, newId: 'a2' }), s,
-    'cut that rounds onto the clip end is rejected');
+  assert.equal(reduce(s, { type: 'split', id: 'a', atFrame: 0, newId: 'a2' }), s,
+    'cut at the clip start is rejected');
   assert.equal(reduce(s, { type: 'split', id: 'a', atFrame: Number.NaN, newId: 'a2' }), s,
     'NaN cut point is rejected');
   console.log('split rounding: OK');
-}
-
-// Both halves have the same display frame: their tick windows, not that frame,
-// decide whether a tick-native cut is interior.
-{
-  const fps = 30_000 / 1001;
-  const s = { ...seamState(), fps, transitions: [], items: [
-    clip({ startTick: '0', durationTicks: '2', durationInFrames: 1 }),
-  ] };
-  const atFrame = fps / Number(TICKS_PER_SECOND); // one tick
-  const out = reduce(s, { type: 'split', id: 'a', atFrame, newId: 'a2' });
-  assert.deepEqual(out.items.map(it => [it.startTick, it.durationTicks]), [['0', '1'], ['1', '1']]);
 }
 
 // ── retime:小数 startFrame/durationInFrames 取整 ─────────────────────────

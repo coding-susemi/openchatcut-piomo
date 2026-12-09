@@ -53,8 +53,9 @@ const doc = {
     assert.equal(parsed.envelope.creativeMode, 'long-video-to-shorts');
     assert.equal(parsed.envelope.doc.timelines.length, 1, 'doc 走 migrateProjectDoc 存活');
     assert.equal(parsed.envelope.doc.version, CURRENT_PROJECT_VERSION, '旧导入文件升级到当前工程版本');
-    // One progress event per public migration step.
-    const expectedSteps = Array.from({ length: CURRENT_PROJECT_VERSION - 2 }, (_, i) => [2 + i, 3 + i]);
+    // One progress event per public migration step: v2→v3 then the single
+    // v3→v8 step. The v8 migration collapses the old v3→v4→…→v7 chain.
+    const expectedSteps: Array<[number, number]> = [[2, 3], [3, CURRENT_PROJECT_VERSION]];
     assert.deepEqual(migrationProgress, expectedSteps, '导入复用统一迁移进度');
   }
 
