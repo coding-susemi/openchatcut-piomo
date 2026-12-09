@@ -89,6 +89,7 @@ MODEL-OPT-PLAN.md
 /scripts/*
 !/scripts/sync-mediapipe.mjs
 !/scripts/sync-yt-dlp.mjs
+!/scripts/cargo-exec.mjs
 # Stable regressions are *.verify.* by convention (see the *.check.* rule
 # above), so they are never local-only.
 !/scripts/*.verify.mjs
@@ -97,6 +98,7 @@ MODEL-OPT-PLAN.md
 /marketing/
 .pi-*
 node_modules
+rust/target/
 public/mediapipe/
 public/whisper-cli/
 public/yt-dlp/
